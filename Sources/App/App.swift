@@ -188,18 +188,22 @@ struct ContentView: View {
             SidebarView(selection: $page)
         } detail: {
             VStack(spacing: 0) {
-                Group {
-                    switch page {
-                    case .home:
-                        HomeView()
-                    case .library:
+                ZStack {
+                    HomeView()
+                        .opacity(page == .home ? 1 : 0)
+                        .scaleEffect(page == .home ? 1 : 0.98)
+                        .allowsHitTesting(page == .home)
+                        .accessibilityHidden(page != .home)
+
+                    if page == .library {
                         LibraryView()
-                    case .settings:
+                            .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                    } else if page == .settings {
                         SettingsView()
+                            .transition(.opacity.combined(with: .scale(scale: 0.98)))
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .transition(.opacity.combined(with: .scale(scale: 0.98)))
 
                 if audioPlayer.currentTrack != nil {
                     MiniPlayerView(player: audioPlayer)
