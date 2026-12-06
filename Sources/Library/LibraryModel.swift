@@ -453,14 +453,22 @@ final class AudioPlayerModel: ObservableObject {
 
     init() {
         timeObserver = player.addPeriodicTimeObserver(
-            forInterval: CMTime(seconds: 0.25, preferredTimescale: 600),
+            forInterval: CMTime(seconds: 0.5, preferredTimescale: 600),
             queue: .main
         ) { [weak self] time in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                if time.seconds.isFinite { currentTime = max(0, time.seconds) }
+                if time.seconds.isFinite {
+                    let nextTime = max(0, time.seconds)
+                    if abs(currentTime - nextTime) >= 0.05 {
+                        currentTime = nextTime
+                    }
+                }
                 if let seconds = player.currentItem?.duration.seconds, seconds.isFinite {
-                    duration = max(0, seconds)
+                    let nextDuration = max(0, seconds)
+                    if abs(duration - nextDuration) >= 0.1 {
+                        duration = nextDuration
+                    }
                 }
             }
         }
@@ -564,10 +572,11 @@ final class AudioPlayerModel: ObservableObject {
 
 struct MiniPlayerView: View {
     @ObservedObject var player: AudioPlayerModel
+    @State private var artwork: NSImage?
 
     var body: some View {
         HStack(spacing: 14) {
-            artwork
+            playerArtwork
                 .frame(width: 44, height: 44)
                 .clipShape(RoundedRectangle(cornerRadius: 6))
 
@@ -639,14 +648,23 @@ struct MiniPlayerView: View {
         .padding(.vertical, 8)
         .background(.bar)
         .overlay(alignment: .top) { Divider() }
+        .task(id: player.currentTrack?.coverPath) {
+            artwork = nil
+            guard let track = player.currentTrack,
+                  track.hasCover
+            else { return }
+            let path = track.coverPath
+            let image = await Task.detached(priority: .utility) {
+                NSImage(contentsOfFile: path)
+            }.value
+            artwork = image
+        }
     }
 
     @ViewBuilder
-    private var artwork: some View {
-        if let track = player.currentTrack,
-           track.hasCover,
-           let image = NSImage(contentsOfFile: track.coverPath) {
-            Image(nsImage: image)
+    private var playerArtwork: some View {
+        if let artwork {
+            Image(nsImage: artwork)
                 .resizable()
                 .scaledToFill()
         } else {

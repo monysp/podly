@@ -15,6 +15,8 @@ struct LibraryRow: View {
     let onPlay: () -> Void
     let onEdit: () -> Void
 
+    @State private var artwork: NSImage?
+
     var body: some View {
         HStack(spacing: 12) {
             Button(action: onPlay) {
@@ -22,9 +24,8 @@ struct LibraryRow: View {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .fill(Color.primary.opacity(0.07))
 
-                    if file.hasCover,
-                       let image = NSImage(contentsOfFile: file.coverPath) {
-                        Image(nsImage: image)
+                    if let artwork {
+                        Image(nsImage: artwork)
                             .resizable()
                             .scaledToFill()
                     } else {
@@ -89,6 +90,17 @@ struct LibraryRow: View {
         .padding(.vertical, 4)
         .opacity(file.editable ? 1 : 0.6)
         .contentShape(Rectangle())
+        .task(id: file.coverPath) {
+            artwork = nil
+            guard file.hasCover else { return }
+            let path = file.coverPath
+            let image = await Task.detached(priority: .utility) {
+                NSImage(contentsOfFile: path)
+            }.value
+            if let image {
+                artwork = image
+            }
+        }
         .onTapGesture(count: 2) {
             if file.editable { onEdit() }
         }

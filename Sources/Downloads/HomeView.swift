@@ -33,7 +33,7 @@ struct HomeView: View {
     @State private var showQueue = false
     @State private var nextSourceOverride: DownloadSource?
 
-    private let ticker = Timer.publish(every: 0.2, on: .main, in: .common).autoconnect()
+    private let ticker = Timer.publish(every: 0.5, on: .main, in: .common).autoconnect()
 
     @AppStorage("customOutputFolderPath")
     private var customOutputPath: String =
