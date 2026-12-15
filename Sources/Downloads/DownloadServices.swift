@@ -227,8 +227,7 @@ enum BackupDownloadService {
         let searchOutput = try run(searchProcess, control: control)
         let match = try bestSearchResult(
             from: searchOutput,
-            metadata: metadata,
-            query: searchQuery
+            metadata: metadata
         )
 
         let audioTemplate = temporaryFolder.appendingPathComponent("audio.%(ext)s").path
@@ -296,10 +295,6 @@ enum BackupDownloadService {
         }
     }
 
-    private static let alternateVersionMarkers = [
-        "live", "remix", "karaoke", "cover", "nightcore",
-        "sped up", "slowed", "8d", "acoustic", "instrumental"
-    ]
     private static let titleNoiseTokens: Set<String> = [
         "official", "video", "audio", "lyrics", "lyric",
         "visualizer", "hd", "hq", "4k", "topic"
@@ -307,8 +302,7 @@ enum BackupDownloadService {
 
     private static func bestSearchResult(
         from output: String,
-        metadata: TrackMetadata,
-        query: String
+        metadata: TrackMetadata
     ) throws -> (url: URL, title: String) {
         guard let data = output.data(using: .utf8),
               let result = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -322,9 +316,6 @@ enum BackupDownloadService {
             throw BackupError.commandFailed("Track title is empty; refusing to download an unverified result.")
         }
         let artistTokens = tokens(metadata.artist)
-        let requestedVariants = alternateVersionMarkers.filter {
-            containsPhrase($0, in: query)
-        }
         var bestMatch: (url: URL, title: String, score: Double)?
 
         for entry in entries {
@@ -340,14 +331,6 @@ enum BackupDownloadService {
             ].joined(separator: " ")
             let artistCoverage = coverage(of: artistTokens, in: tokens(artistText))
             guard artistTokens.isEmpty || artistCoverage >= 0.5 else { continue }
-
-            let isAlternateVersion = alternateVersionMarkers.contains {
-                containsPhrase($0, in: title)
-            }
-            if isAlternateVersion &&
-                !requestedVariants.contains(where: { containsPhrase($0, in: title) }) {
-                continue
-            }
 
             let url: URL?
             if let webpageURL = entry["webpage_url"] as? String,
@@ -376,7 +359,7 @@ enum BackupDownloadService {
                 return channel.map { "\(title) — \($0)" } ?? title
             }
             throw BackupError.commandFailed(
-                "No close standard-version match was found. No audio was downloaded." +
+                "No close matching result was found. No audio was downloaded." +
                 (suggestions.isEmpty ? "" : "\nyt-dlp results: " + suggestions.joined(separator: " | "))
             )
         }
@@ -396,15 +379,6 @@ enum BackupDownloadService {
             .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
             .components(separatedBy: CharacterSet.alphanumerics.inverted)
             .filter { !$0.isEmpty }
-    }
-
-    private static func containsPhrase(_ phrase: String, in value: String) -> Bool {
-        let phraseTokens = tokenList(phrase)
-        let valueTokens = tokenList(value)
-        guard !phraseTokens.isEmpty, phraseTokens.count <= valueTokens.count else { return false }
-        return (0...(valueTokens.count - phraseTokens.count)).contains { start in
-            Array(valueTokens[start..<(start + phraseTokens.count)]) == phraseTokens
-        }
     }
 
     private static func coverage(of expected: Set<String>, in actual: Set<String>) -> Double {
