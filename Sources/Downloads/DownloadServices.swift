@@ -222,7 +222,7 @@ enum BackupDownloadService {
             "--flat-playlist",
             "--dump-single-json",
             "--no-warnings",
-            "ytsearch5:\(searchQuery)"
+            "ytsearch10:\(searchQuery)"
         ]
         let searchOutput = try run(searchProcess, control: control)
         let match = try bestSearchResult(
@@ -300,6 +300,10 @@ enum BackupDownloadService {
         "live", "remix", "karaoke", "cover", "nightcore",
         "sped up", "slowed", "8d", "acoustic", "instrumental"
     ]
+    private static let titleNoiseTokens: Set<String> = [
+        "official", "video", "audio", "lyrics", "lyric",
+        "visualizer", "hd", "hq", "4k", "topic"
+    ]
 
     private static func bestSearchResult(
         from output: String,
@@ -313,18 +317,21 @@ enum BackupDownloadService {
             throw BackupError.commandFailed("yt-dlp did not return usable search results.")
         }
 
-        let titleTokens = tokens(metadata.title)
+        let titleTokens = matchingTitleTokens(metadata.title)
+        guard !titleTokens.isEmpty else {
+            throw BackupError.commandFailed("Track title is empty; refusing to download an unverified result.")
+        }
         let artistTokens = tokens(metadata.artist)
         let requestedVariants = alternateVersionMarkers.filter {
-            normalized(query).contains(normalized($0))
+            containsPhrase($0, in: query)
         }
         var bestMatch: (url: URL, title: String, score: Double)?
 
         for entry in entries {
             guard let title = entry["title"] as? String, !title.isEmpty else { continue }
-            let candidateTitleTokens = tokens(title)
+            let candidateTitleTokens = matchingTitleTokens(title)
             let titleCoverage = coverage(of: titleTokens, in: candidateTitleTokens)
-            guard titleCoverage >= 0.6 else { continue }
+            guard titleCoverage >= 0.5 else { continue }
 
             let artistText = [
                 title,
@@ -332,13 +339,13 @@ enum BackupDownloadService {
                 entry["uploader"] as? String ?? ""
             ].joined(separator: " ")
             let artistCoverage = coverage(of: artistTokens, in: tokens(artistText))
-            guard artistTokens.isEmpty || artistCoverage >= 0.4 else { continue }
+            guard artistTokens.isEmpty || artistCoverage >= 0.5 else { continue }
 
             let isAlternateVersion = alternateVersionMarkers.contains {
-                normalized(title).contains(normalized($0))
+                containsPhrase($0, in: title)
             }
             if isAlternateVersion &&
-                !requestedVariants.contains(where: { normalized(title).contains(normalized($0)) }) {
+                !requestedVariants.contains(where: { containsPhrase($0, in: title) }) {
                 continue
             }
 
@@ -355,7 +362,7 @@ enum BackupDownloadService {
             }
             guard let url else { continue }
 
-            let score = titleCoverage * 5 + artistCoverage * 2
+            let score = titleCoverage * 6 + artistCoverage * 3
             if let currentMatch = bestMatch, score <= currentMatch.score {
                 continue
             }
@@ -363,20 +370,41 @@ enum BackupDownloadService {
         }
 
         guard let bestMatch else {
+            let suggestions = entries.prefix(5).compactMap { entry -> String? in
+                guard let title = entry["title"] as? String else { return nil }
+                let channel = entry["channel"] as? String
+                return channel.map { "\(title) — \($0)" } ?? title
+            }
             throw BackupError.commandFailed(
-                "No close standard-version match was found. No audio was downloaded."
+                "No close standard-version match was found. No audio was downloaded." +
+                (suggestions.isEmpty ? "" : "\nyt-dlp results: " + suggestions.joined(separator: " | "))
             )
         }
         return (bestMatch.url, bestMatch.title)
     }
 
+    private static func matchingTitleTokens(_ value: String) -> Set<String> {
+        tokens(value).subtracting(titleNoiseTokens)
+    }
+
     private static func tokens(_ value: String) -> Set<String> {
-        Set(
-            value
-                .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
-                .components(separatedBy: CharacterSet.alphanumerics.inverted)
-                .filter { !$0.isEmpty }
-        )
+        Set(tokenList(value))
+    }
+
+    private static func tokenList(_ value: String) -> [String] {
+        value
+            .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { !$0.isEmpty }
+    }
+
+    private static func containsPhrase(_ phrase: String, in value: String) -> Bool {
+        let phraseTokens = tokenList(phrase)
+        let valueTokens = tokenList(value)
+        guard !phraseTokens.isEmpty, phraseTokens.count <= valueTokens.count else { return false }
+        return (0...(valueTokens.count - phraseTokens.count)).contains { start in
+            Array(valueTokens[start..<(start + phraseTokens.count)]) == phraseTokens
+        }
     }
 
     private static func coverage(of expected: Set<String>, in actual: Set<String>) -> Double {
