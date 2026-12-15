@@ -37,6 +37,11 @@
 "Recent" = "ล่าสุด";
 "Download Queue" = "คิวดาวน์โหลด";
 "Add songs using the search box." = "เพิ่มเพลงผ่านช่องค้นหา";
+"Queued: %lld" = "รออยู่ในคิว: %lld";
+"Completed: %lld" = "เสร็จแล้ว: %lld";
+"Failed: %lld" = "ไม่สำเร็จ: %lld";
+"Clear finished" = "ล้างรายการที่เสร็จแล้ว";
+"Cancel this download" = "ยกเลิกการดาวน์โหลดนี้";
 "Paused" = "หยุดชั่วคราว";
 "Retry" = "ลองอีกครั้ง";
 "Resume" = "ทำต่อ";

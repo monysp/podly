@@ -37,6 +37,11 @@
 "Recent" = "Recent";
 "Download Queue" = "Download Queue";
 "Add songs using the search box." = "Add songs using the search box.";
+"Queued: %lld" = "Queued: %lld";
+"Completed: %lld" = "Completed: %lld";
+"Failed: %lld" = "Failed: %lld";
+"Clear finished" = "Clear finished";
+"Cancel this download" = "Cancel this download";
 "Paused" = "Paused";
 "Retry" = "Retry";
 "Resume" = "Resume";

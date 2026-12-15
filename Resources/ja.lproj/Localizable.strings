@@ -37,6 +37,11 @@
 "Recent" = "最近";
 "Download Queue" = "ダウンロードキュー";
 "Add songs using the search box." = "検索ボックスから曲を追加してください。";
+"Queued: %lld" = "待機中: %lld";
+"Completed: %lld" = "完了: %lld";
+"Failed: %lld" = "失敗: %lld";
+"Clear finished" = "完了分を消去";
+"Cancel this download" = "このダウンロードをキャンセル";
 "Paused" = "一時停止中";
 "Retry" = "再試行";
 "Resume" = "再開";

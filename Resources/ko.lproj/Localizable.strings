@@ -37,6 +37,11 @@
 "Recent" = "최근 항목";
 "Download Queue" = "다운로드 대기열";
 "Add songs using the search box." = "검색 상자에서 노래를 추가하세요.";
+"Queued: %lld" = "대기 중: %lld";
+"Completed: %lld" = "완료: %lld";
+"Failed: %lld" = "실패: %lld";
+"Clear finished" = "완료 항목 지우기";
+"Cancel this download" = "이 다운로드 취소";
 "Paused" = "일시 정지됨";
 "Retry" = "다시 시도";
 "Resume" = "재개";

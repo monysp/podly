@@ -216,25 +216,40 @@ enum BackupDownloadService {
         let artworkFile = temporaryFolder.appendingPathComponent("cover.jpg")
         try artworkData.write(to: artworkFile)
 
-        let audioTemplate = temporaryFolder.appendingPathComponent("audio.%(ext)s").path
         let searchProcess = Process()
         searchProcess.executableURL = URL(fileURLWithPath: ytDlp)
         searchProcess.arguments = [
+            "--flat-playlist",
+            "--dump-single-json",
+            "--no-warnings",
+            "ytsearch5:\(searchQuery)"
+        ]
+        let searchOutput = try run(searchProcess, control: control)
+        let match = try bestSearchResult(
+            from: searchOutput,
+            metadata: metadata,
+            query: searchQuery
+        )
+
+        let audioTemplate = temporaryFolder.appendingPathComponent("audio.%(ext)s").path
+        let downloadProcess = Process()
+        downloadProcess.executableURL = URL(fileURLWithPath: ytDlp)
+        downloadProcess.arguments = [
             "--no-playlist",
             "--extract-audio",
             "--audio-format", "mp3",
             "--ffmpeg-location",
             URL(fileURLWithPath: ffmpeg).deletingLastPathComponent().path,
             "--output", audioTemplate,
-            "ytsearch1:\(searchQuery)"
+            match.url.absoluteString
         ]
 
-        let searchOutput = try run(searchProcess, control: control)
+        let downloadOutput = try run(downloadProcess, control: control)
         guard let audioFile = try FileManager.default.contentsOfDirectory(
             at: temporaryFolder,
             includingPropertiesForKeys: nil
         ).first(where: { $0.pathExtension.lowercased() == "mp3" }) else {
-            throw BackupError.commandFailed(searchOutput)
+            throw BackupError.commandFailed(downloadOutput)
         }
 
         let stem = "\(metadata.title) - \(metadata.artist)"
@@ -274,11 +289,99 @@ enum BackupDownloadService {
 
         do {
             let tagOutput = try run(tagProcess, control: control)
-            return (target, searchOutput + tagOutput)
+            return (target, "Selected match: \(match.title)\n" + downloadOutput + tagOutput)
         } catch {
             try? FileManager.default.removeItem(at: target)
             throw error
         }
+    }
+
+    private static let alternateVersionMarkers = [
+        "live", "remix", "karaoke", "cover", "nightcore",
+        "sped up", "slowed", "8d", "acoustic", "instrumental"
+    ]
+
+    private static func bestSearchResult(
+        from output: String,
+        metadata: TrackMetadata,
+        query: String
+    ) throws -> (url: URL, title: String) {
+        guard let data = output.data(using: .utf8),
+              let result = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let entries = result["entries"] as? [[String: Any]]
+        else {
+            throw BackupError.commandFailed("yt-dlp did not return usable search results.")
+        }
+
+        let titleTokens = tokens(metadata.title)
+        let artistTokens = tokens(metadata.artist)
+        let requestedVariants = alternateVersionMarkers.filter {
+            normalized(query).contains(normalized($0))
+        }
+        var bestMatch: (url: URL, title: String, score: Double)?
+
+        for entry in entries {
+            guard let title = entry["title"] as? String, !title.isEmpty else { continue }
+            let candidateTitleTokens = tokens(title)
+            let titleCoverage = coverage(of: titleTokens, in: candidateTitleTokens)
+            guard titleCoverage >= 0.6 else { continue }
+
+            let artistText = [
+                title,
+                entry["channel"] as? String ?? "",
+                entry["uploader"] as? String ?? ""
+            ].joined(separator: " ")
+            let artistCoverage = coverage(of: artistTokens, in: tokens(artistText))
+            guard artistTokens.isEmpty || artistCoverage >= 0.4 else { continue }
+
+            let isAlternateVersion = alternateVersionMarkers.contains {
+                normalized(title).contains(normalized($0))
+            }
+            if isAlternateVersion &&
+                !requestedVariants.contains(where: { normalized(title).contains(normalized($0)) }) {
+                continue
+            }
+
+            let url: URL?
+            if let webpageURL = entry["webpage_url"] as? String,
+               let parsedURL = URL(string: webpageURL),
+               parsedURL.scheme == "https" {
+                url = parsedURL
+            } else if let videoID = entry["id"] as? String,
+                      videoID.range(of: #"^[A-Za-z0-9_-]+$"#, options: .regularExpression) != nil {
+                url = URL(string: "https://www.youtube.com/watch?v=\(videoID)")
+            } else {
+                url = nil
+            }
+            guard let url else { continue }
+
+            let score = titleCoverage * 5 + artistCoverage * 2
+            if let currentMatch = bestMatch, score <= currentMatch.score {
+                continue
+            }
+            bestMatch = (url, title, score)
+        }
+
+        guard let bestMatch else {
+            throw BackupError.commandFailed(
+                "No close standard-version match was found. No audio was downloaded."
+            )
+        }
+        return (bestMatch.url, bestMatch.title)
+    }
+
+    private static func tokens(_ value: String) -> Set<String> {
+        Set(
+            value
+                .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+                .components(separatedBy: CharacterSet.alphanumerics.inverted)
+                .filter { !$0.isEmpty }
+        )
+    }
+
+    private static func coverage(of expected: Set<String>, in actual: Set<String>) -> Double {
+        guard !expected.isEmpty else { return 1 }
+        return Double(expected.intersection(actual).count) / Double(expected.count)
     }
 
     private static func existingTrack(matching metadata: TrackMetadata, in folder: URL) -> URL? {

@@ -230,6 +230,25 @@ struct HomeView: View {
                     }
                     .controlSize(.small)
                 }
+
+                if hasFinishedQueueItems {
+                    Button("Clear finished") {
+                        clearFinishedQueueItems()
+                    }
+                    .controlSize(.small)
+                }
+            }
+
+            if !downloadQueue.isEmpty {
+                HStack(spacing: 10) {
+                    Text("Queued: \(queuedCount)")
+                    Text("Completed: \(completedQueueCount)")
+                    if failedQueueCount > 0 {
+                        Text("Failed: \(failedQueueCount)")
+                    }
+                }
+                .font(.system(size: 10))
+                .foregroundStyle(.secondary)
             }
 
             if downloadQueue.isEmpty {
@@ -278,6 +297,14 @@ struct HomeView: View {
                 }
                 .buttonStyle(.plain)
                 .help("Retry")
+            } else if item.status == .downloading {
+                Button {
+                    cancelActiveDownload()
+                } label: {
+                    Image(systemName: "xmark")
+                }
+                .buttonStyle(.plain)
+                .help("Cancel this download")
             } else if item.status == .queued {
                 HStack(spacing: 8) {
                     Button {
@@ -331,6 +358,26 @@ struct HomeView: View {
 
     private var queuedCount: Int {
         downloadQueue.filter { $0.status == .queued }.count
+    }
+
+    private var completedQueueCount: Int {
+        downloadQueue.filter { $0.status == .completed }.count
+    }
+
+    private var failedQueueCount: Int {
+        downloadQueue.filter { $0.status == .failed }.count
+    }
+
+    private var hasFinishedQueueItems: Bool {
+        downloadQueue.contains {
+            $0.status == .completed || $0.status == .failed || $0.status == .cancelled
+        }
+    }
+
+    private func clearFinishedQueueItems() {
+        downloadQueue.removeAll {
+            $0.status == .completed || $0.status == .failed || $0.status == .cancelled
+        }
     }
 
     private func queuedPosition(of item: DownloadQueueItem) -> Int {
@@ -836,6 +883,11 @@ struct HomeView: View {
         DispatchQueue.global(qos: .userInitiated).async {
             guard let executable = SpotDLService.findExecutable() else {
                 DispatchQueue.main.async {
+                    if control?.isCancelled == true {
+                        finishCancelledDownload()
+                        return
+                    }
+
                     if fallbackToYtDlp {
                         log += "\nCould not find spotdl. Trying yt-dlp instead…\n"
                         runBackupDownload(
@@ -1055,7 +1107,9 @@ struct HomeView: View {
         let control = downloadControl
 
         process.executableURL = URL(fileURLWithPath: executable)
-        process.arguments = saveFile.map { ["download", $0.path] } ?? [input]
+        process.arguments = saveFile.map {
+            ["download", "--only-verified-results", $0.path]
+        } ?? ["--only-verified-results", input]
         process.currentDirectoryURL = outputFolder
         process.standardOutput = pipe
         process.standardError = pipe
