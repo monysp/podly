@@ -161,7 +161,7 @@ struct HomeView: View {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
 
-            TextField("Song, artist, or Spotify URL", text: $query)
+            TextField("Song, artist, Spotify, or YouTube URL", text: $query)
                 .textFieldStyle(.plain)
                 .font(.system(size: 15))
                 .onSubmit { download() }
@@ -433,7 +433,8 @@ struct HomeView: View {
         guard let text = NSPasteboard.general.string(forType: .string)?
             .trimmingCharacters(in: .whitespacesAndNewlines),
               text.lowercased().hasPrefix("http"),
-              text.lowercased().contains("spotify")
+              text.lowercased().contains("spotify") ||
+                BackupDownloadService.youtubeURL(from: text) != nil
         else { return nil }
         return text
     }
@@ -465,7 +466,7 @@ struct HomeView: View {
                 Text("Download music")
                     .font(.system(size: 24, weight: .semibold))
 
-                Text("Search for a song, or paste a Spotify link.")
+                Text("Search for a song, or paste a Spotify or YouTube link.")
                     .font(.system(size: 13))
                     .foregroundStyle(.secondary)
             }
@@ -478,7 +479,7 @@ struct HomeView: View {
                 Button {
                     withAnimation(.easeInOut(duration: 0.15)) { query = link }
                 } label: {
-                    Label("Paste Spotify link", systemImage: "doc.on.clipboard")
+                    Label("Paste link", systemImage: "doc.on.clipboard")
                         .font(.system(size: 12, weight: .medium))
                 }
                 .buttonStyle(.bordered)
@@ -763,7 +764,10 @@ struct HomeView: View {
     private func startDownload(input: String) {
         cancelHomeReset()
         let sourceOverride = nextSourceOverride
-        activeDownloadSource = nextSourceOverride ?? primaryDownloadSource
+        let youtubeURL = BackupDownloadService.youtubeURL(from: input)
+        activeDownloadSource = youtubeURL == nil
+            ? (nextSourceOverride ?? primaryDownloadSource)
+            : .ytDlp
         nextSourceOverride = nil
 
         createOutputFolderIfNeeded()
@@ -786,11 +790,11 @@ struct HomeView: View {
             "Input: \(input)\n" +
             "Destination: \(outputFolder.path)\n\n"
 
-        if activeDownloadSource == .ytDlp {
+        if youtubeURL != nil || activeDownloadSource == .ytDlp {
             runBackupDownload(
                 input: input,
                 metadataQuery: input,
-                fallbackToSpotDL: sourceOverride == nil
+                fallbackToSpotDL: sourceOverride == nil && youtubeURL == nil
             )
         } else {
             startSpotDL(input: input, fallbackToYtDlp: true)
@@ -991,7 +995,10 @@ struct HomeView: View {
 
         Task {
             do {
-                let metadata = try await BackupDownloadService.lookupMetadata(query: metadataQuery)
+                let metadata = try await BackupDownloadService.lookupMetadata(
+                    query: metadataQuery,
+                    control: control
+                )
                 guard control?.isCancelled != true else {
                     finishCancelledDownload()
                     return
@@ -1004,11 +1011,13 @@ struct HomeView: View {
 
                 let destinationFolder = outputFolder
                 let searchQuery = "\(metadata.artist) - \(metadata.title)"
+                let sourceURL = BackupDownloadService.youtubeURL(from: input)
                 let (savedURL, output) = try await Task.detached(priority: .userInitiated) {
                     try BackupDownloadService.download(
                         metadata: metadata,
                         destinationFolder: destinationFolder,
                         searchQuery: searchQuery,
+                        sourceURL: sourceURL,
                         control: control
                     )
                 }.value

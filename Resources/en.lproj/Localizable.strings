@@ -32,8 +32,8 @@
 "Copy" = "Copy";
 "Done" = "Done";
 "Download music" = "Download music";
-"Search for a song, or paste a Spotify link." = "Search for a song, or paste a Spotify link.";
-"Paste Spotify link" = "Paste Spotify link";
+"Search for a song, or paste a Spotify or YouTube link." = "Search for a song, or paste a Spotify or YouTube link.";
+"Paste link" = "Paste link";
 "Recent" = "Recent";
 "Download Queue" = "Download Queue";
 "Add songs using the search box." = "Add songs using the search box.";
@@ -58,7 +58,7 @@
 "Clear" = "Clear";
 "Add to download queue" = "Add to download queue";
 "Download" = "Download";
-"Song, artist, or Spotify URL" = "Song, artist, or Spotify URL";
+"Song, artist, Spotify, or YouTube URL" = "Song, artist, Spotify, or YouTube URL";
 "Show in Finder" = "Show in Finder";
 "Try again" = "Try again";
 "Try backup" = "Try backup";

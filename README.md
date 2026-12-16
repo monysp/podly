@@ -1,6 +1,6 @@
 # Podly
 
-Podly is a native macOS app for downloading, organizing, and playing music. Search by song and artist or paste a Spotify link.
+Podly is a native macOS app for downloading, organizing, and playing music. Search by song and artist or paste a Spotify or YouTube link.
 
 Podly is not affiliated with Spotify, spotDL, yt-dlp, or Apple Music.
 
@@ -33,7 +33,7 @@ brew install yt-dlp ffmpeg
 ## Quick start
 
 1. In **Settings → Tools**, check that the required tools are ready.
-2. On **Home**, choose the download folder, then search for a song or paste a Spotify link.
+2. On **Home**, choose the download folder, then search for a song or paste a Spotify or YouTube link.
 3. Use **Library** to play and manage downloaded tracks.
 
 To sync tracks to an iPod, choose **Send to Music** in Library, then select the `Podly Sync` playlist in Finder.

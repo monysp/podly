@@ -32,8 +32,8 @@
 "Copy" = "คัดลอก";
 "Done" = "เสร็จ";
 "Download music" = "ดาวน์โหลดเพลง";
-"Search for a song, or paste a Spotify link." = "ค้นหาเพลง หรือวางลิงก์ Spotify";
-"Paste Spotify link" = "วางลิงก์ Spotify";
+"Search for a song, or paste a Spotify or YouTube link." = "ค้นหาเพลง หรือวางลิงก์ Spotify หรือ YouTube";
+"Paste link" = "วางลิงก์";
 "Recent" = "ล่าสุด";
 "Download Queue" = "คิวดาวน์โหลด";
 "Add songs using the search box." = "เพิ่มเพลงผ่านช่องค้นหา";
@@ -58,7 +58,7 @@
 "Clear" = "ล้าง";
 "Add to download queue" = "เพิ่มลงคิวดาวน์โหลด";
 "Download" = "ดาวน์โหลด";
-"Song, artist, or Spotify URL" = "ชื่อเพลง ศิลปิน หรือลิงก์ Spotify";
+"Song, artist, Spotify, or YouTube URL" = "ชื่อเพลง ศิลปิน หรือลิงก์ Spotify หรือ YouTube";
 "Show in Finder" = "แสดงใน Finder";
 "Try again" = "ลองอีกครั้ง";
 "Try backup" = "ลองแหล่งสำรอง";

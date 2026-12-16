@@ -139,7 +139,45 @@ enum BackupDownloadService {
         }
     }
 
-    static func lookupMetadata(query: String) async throws -> TrackMetadata {
+    static func youtubeURL(from input: String) -> URL? {
+        guard let components = URLComponents(string: input.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let scheme = components.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let host = components.host?.lowercased()
+        else { return nil }
+
+        let path = components.path.split(separator: "/").map(String.init)
+        let videoID: String?
+        if host == "youtu.be" || host == "www.youtu.be" {
+            videoID = path.first
+        } else if ["youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"].contains(host) {
+            if path.first == "watch" {
+                videoID = components.queryItems?.first(where: { $0.name == "v" })?.value
+            } else if ["shorts", "live", "embed"].contains(path.first ?? "") {
+                videoID = path.dropFirst().first
+            } else {
+                videoID = nil
+            }
+        } else {
+            return nil
+        }
+
+        guard let videoID,
+              videoID.range(of: #"^[A-Za-z0-9_-]+$"#, options: .regularExpression) != nil
+        else { return nil }
+        return components.url
+    }
+
+    static func lookupMetadata(
+        query: String,
+        control: DownloadJobControl? = nil
+    ) async throws -> TrackMetadata {
+        if let videoURL = youtubeURL(from: query) {
+            return try await Task.detached(priority: .userInitiated) {
+                try youtubeMetadata(from: videoURL, control: control)
+            }.value
+        }
+
         let searchTerm = try await iTunesSearchTerm(for: query)
         let matches = await OnlineLookup.searchSongs(searchTerm)
 
@@ -167,6 +205,65 @@ enum BackupDownloadService {
         )
     }
 
+    private static func youtubeMetadata(
+        from url: URL,
+        control: DownloadJobControl?
+    ) throws -> TrackMetadata {
+        let process = Process()
+        guard let executable = findExecutable(named: "yt-dlp") else {
+            throw BackupError.missingTool("yt-dlp")
+        }
+        process.executableURL = URL(fileURLWithPath: executable)
+        process.arguments = [
+            "--no-playlist",
+            "--dump-single-json",
+            "--skip-download",
+            "--no-warnings",
+            url.absoluteString
+        ]
+        let output = try run(process, control: control)
+        guard let data = output.data(using: .utf8),
+              let info = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let title = (info["track"] as? String ?? info["title"] as? String)?
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+              !title.isEmpty
+        else {
+            throw BackupError.incompleteMetadata
+        }
+
+        let thumbnail = info["thumbnail"] as? String
+            ?? (info["thumbnails"] as? [[String: Any]])?
+                .compactMap { $0["url"] as? String }
+                .last
+        guard let thumbnail,
+              let artworkURL = URL(string: thumbnail),
+              artworkURL.scheme == "https"
+        else {
+            throw BackupError.incompleteMetadata
+        }
+
+        let year = (info["release_year"] as? NSNumber)?.stringValue
+            ?? (info["upload_date"] as? String).map { String($0.prefix(4)) }
+            ?? ""
+        let trackNumber = (info["track_number"] as? NSNumber)?.stringValue
+            ?? info["track_number"] as? String
+            ?? ""
+        let artist = ["artist", "creator", "channel", "uploader"]
+            .compactMap { info[$0] as? String }
+            .first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            ?? "YouTube"
+        return TrackMetadata(
+            title: title,
+            artist: artist,
+            album: info["album"] as? String ?? "",
+            artworkURL: artworkURL,
+            year: year,
+            trackNumber: trackNumber,
+            trackCount: nil,
+            genre: info["genre"] as? String
+        )
+    }
+
     private static func iTunesSearchTerm(for query: String) async throws -> String {
         guard query.lowercased().contains("spotify.com") else { return query }
 
@@ -189,6 +286,7 @@ enum BackupDownloadService {
         metadata: TrackMetadata,
         destinationFolder: URL,
         searchQuery: String,
+        sourceURL: URL? = nil,
         control: DownloadJobControl? = nil
     ) throws -> (URL, String) {
         if control?.isCancelled == true { throw BackupError.cancelled }
@@ -216,19 +314,31 @@ enum BackupDownloadService {
         let artworkFile = temporaryFolder.appendingPathComponent("cover.jpg")
         try artworkData.write(to: artworkFile)
 
-        let searchProcess = Process()
-        searchProcess.executableURL = URL(fileURLWithPath: ytDlp)
-        searchProcess.arguments = [
-            "--flat-playlist",
-            "--dump-single-json",
-            "--no-warnings",
-            "ytsearch10:\(searchQuery)"
-        ]
-        let searchOutput = try run(searchProcess, control: control)
-        let match = try bestSearchResult(
-            from: searchOutput,
-            metadata: metadata
-        )
+        let source: URL
+        let selectedTitle: String
+        if let sourceURL {
+            guard youtubeURL(from: sourceURL.absoluteString) != nil else {
+                throw BackupError.commandFailed("The provided YouTube URL is not supported.")
+            }
+            source = sourceURL
+            selectedTitle = metadata.title
+        } else {
+            let searchProcess = Process()
+            searchProcess.executableURL = URL(fileURLWithPath: ytDlp)
+            searchProcess.arguments = [
+                "--flat-playlist",
+                "--dump-single-json",
+                "--no-warnings",
+                "ytsearch10:\(searchQuery)"
+            ]
+            let searchOutput = try run(searchProcess, control: control)
+            let match = try bestSearchResult(
+                from: searchOutput,
+                metadata: metadata
+            )
+            source = match.url
+            selectedTitle = match.title
+        }
 
         let audioTemplate = temporaryFolder.appendingPathComponent("audio.%(ext)s").path
         let downloadProcess = Process()
@@ -240,7 +350,7 @@ enum BackupDownloadService {
             "--ffmpeg-location",
             URL(fileURLWithPath: ffmpeg).deletingLastPathComponent().path,
             "--output", audioTemplate,
-            match.url.absoluteString
+            source.absoluteString
         ]
 
         let downloadOutput = try run(downloadProcess, control: control)
@@ -288,7 +398,7 @@ enum BackupDownloadService {
 
         do {
             let tagOutput = try run(tagProcess, control: control)
-            return (target, "Selected match: \(match.title)\n" + downloadOutput + tagOutput)
+            return (target, "Selected match: \(selectedTitle)\n" + downloadOutput + tagOutput)
         } catch {
             try? FileManager.default.removeItem(at: target)
             throw error

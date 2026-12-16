@@ -32,8 +32,8 @@
 "Copy" = "コピー";
 "Done" = "完了";
 "Download music" = "音楽をダウンロード";
-"Search for a song, or paste a Spotify link." = "曲を検索するか、Spotifyリンクを貼り付けてください。";
-"Paste Spotify link" = "Spotifyリンクを貼り付け";
+"Search for a song, or paste a Spotify or YouTube link." = "曲を検索するか、SpotifyまたはYouTubeのリンクを貼り付けてください。";
+"Paste link" = "リンクを貼り付け";
 "Recent" = "最近";
 "Download Queue" = "ダウンロードキュー";
 "Add songs using the search box." = "検索ボックスから曲を追加してください。";
@@ -58,7 +58,7 @@
 "Clear" = "クリア";
 "Add to download queue" = "ダウンロードキューに追加";
 "Download" = "ダウンロード";
-"Song, artist, or Spotify URL" = "曲名、アーティスト、またはSpotify URL";
+"Song, artist, Spotify, or YouTube URL" = "曲名、アーティスト、SpotifyまたはYouTubeのURL";
 "Show in Finder" = "Finderで表示";
 "Try again" = "再試行";
 "Try backup" = "別のソースを試す";
