@@ -134,6 +134,7 @@ struct LibraryView: View {
 
     @State private var search = ""
     @State private var showDuplicates = false
+    @State private var duplicateTrackURLs: Set<URL> = []
     @State private var editing: MusicFile?
     @State private var pendingTrash: MusicFile?
     @AppStorage("librarySortOrder")
@@ -147,22 +148,12 @@ struct LibraryView: View {
         LibrarySortOrder(rawValue: sortOrderRawValue) ?? .dateAdded
     }
 
-    private var duplicateTitleKeys: Set<String> {
-        Set(
-            Dictionary(grouping: model.files, by: Self.normalizedTitle)
-                .filter { !$0.key.isEmpty && $0.value.count > 1 }
-                .keys
-        )
-    }
-
     private var filtered: [MusicFile] {
         let q = search.trimmingCharacters(in: .whitespaces).lowercased()
-        let duplicateTitles = duplicateTitleKeys
+        let duplicateURLs = duplicateTrackURLs
 
         let matches = model.files.filter { file in
-            if showDuplicates && !duplicateTitles.contains(Self.normalizedTitle(file)) {
-                return false
-            }
+            if showDuplicates && !duplicateURLs.contains(file.url) { return false }
 
             guard !q.isEmpty else { return true }
             return [file.title, file.artist, file.album, file.fileName]
@@ -181,6 +172,15 @@ struct LibraryView: View {
                 return result == .orderedAscending
             }
         case .dateAdded:
+            if showDuplicates {
+                return matches.sorted {
+                    let result = $0.displayTitle.localizedStandardCompare($1.displayTitle)
+                    if result == .orderedSame {
+                        return $0.artist.localizedStandardCompare($1.artist) == .orderedAscending
+                    }
+                    return result == .orderedAscending
+                }
+            }
             return matches.sorted {
                 if $0.addedDate == $1.addedDate {
                     return $0.displayTitle.localizedStandardCompare($1.displayTitle) == .orderedAscending
@@ -188,16 +188,6 @@ struct LibraryView: View {
                 return $0.addedDate > $1.addedDate
             }
         }
-    }
-
-    private static func normalizedTitle(_ file: MusicFile) -> String {
-        normalizedTitle(file.displayTitle)
-    }
-
-    private static func normalizedTitle(_ title: String) -> String {
-        title.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
-            .components(separatedBy: CharacterSet.alphanumerics.inverted)
-            .joined()
     }
 
     private var totalStorageUsed: String {
@@ -220,6 +210,9 @@ struct LibraryView: View {
         .background(theme.canvas)
         .overlay(alignment: .bottom) { toastView }
         .onAppear { model.reload(folder: folder) }
+        .onChange(of: model.files) { files in
+            duplicateTrackURLs = DuplicateTrackMatcher.duplicateURLs(in: files)
+        }
         .onChange(of: customOutputPath) { _ in model.reload(folder: folder) }
         .sheet(item: $editing) { file in
             TrackEditorView(file: file, model: model)
@@ -301,7 +294,10 @@ struct LibraryView: View {
             Button {
                 showDuplicates.toggle()
             } label: {
-                Image(systemName: showDuplicates ? "doc.on.doc.fill" : "doc.on.doc")
+                Label(
+                    "\(duplicateTrackURLs.count)",
+                    systemImage: showDuplicates ? "doc.on.doc.fill" : "doc.on.doc"
+                )
             }
             .buttonStyle(.plain)
             .foregroundStyle(showDuplicates ? Color.accentColor : Color.secondary)
@@ -424,7 +420,7 @@ struct LibraryView: View {
 
     private var emptyFilterMessage: LocalizedStringKey {
         if showDuplicates {
-            return duplicateTitleKeys.isEmpty
+            return duplicateTrackURLs.isEmpty
                 ? "No duplicate song titles found."
                 : "No duplicate songs match “\(search)”."
         }
