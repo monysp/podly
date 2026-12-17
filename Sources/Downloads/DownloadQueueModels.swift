@@ -14,7 +14,7 @@ struct RecentFile: Identifiable, Equatable {
     var name: String { url.deletingPathExtension().lastPathComponent }
 }
 
-enum DownloadQueueStatus: String {
+enum DownloadQueueStatus: String, Codable {
     case queued
     case downloading
     case failed
@@ -53,7 +53,7 @@ enum LibrarySortOrder: String, CaseIterable, Identifiable {
     }
 }
 
-struct DownloadQueueItem: Identifiable {
+struct DownloadQueueItem: Identifiable, Codable, Equatable {
     let id: UUID
     let input: String
     var status: DownloadQueueStatus

@@ -26,6 +26,9 @@ struct HomeView: View {
     @State private var activeDownloadSource: DownloadSource = .spotDL
     @State private var homeResetTask: Task<Void, Never>?
     @State private var downloadQueue: [DownloadQueueItem] = []
+    @AppStorage("downloadQueueData")
+    private var downloadQueueData = Data()
+    @State private var didRestoreDownloadQueue = false
     @State private var activeQueueID: UUID?
     @State private var activeQueueInput = ""
     @State private var queuePaused = false
@@ -143,10 +146,14 @@ struct HomeView: View {
         .onAppear {
             createOutputFolderIfNeeded()
             loadRecent()
+            restoreDownloadQueueIfNeeded()
 
             withAnimation(.easeOut(duration: 0.45).delay(0.05)) {
                 appeared = true
             }
+        }
+        .onChange(of: downloadQueue) { queue in
+            saveDownloadQueue(queue)
         }
         .onChange(of: downloadStatus) { _ in loadRecent() }
         .onChange(of: customOutputPath) { _ in loadRecent() }
@@ -154,6 +161,36 @@ struct HomeView: View {
             LogView(log: log)
         }
         .onReceive(ticker) { _ in tick() }
+    }
+
+    private func restoreDownloadQueueIfNeeded() {
+        guard !didRestoreDownloadQueue else { return }
+        didRestoreDownloadQueue = true
+        guard !downloadQueueData.isEmpty else { return }
+
+        do {
+            downloadQueue = try JSONDecoder()
+                .decode([DownloadQueueItem].self, from: downloadQueueData)
+                .map { item in
+                    var restoredItem = item
+                    if restoredItem.status == .downloading {
+                        restoredItem.status = .queued
+                    }
+                    return restoredItem
+                }
+            startNextQueuedDownload()
+        } catch {
+            log += "\nCould not restore the saved download queue: \(error.localizedDescription)\n"
+            downloadQueueData = Data()
+        }
+    }
+
+    private func saveDownloadQueue(_ queue: [DownloadQueueItem]) {
+        do {
+            downloadQueueData = try JSONEncoder().encode(queue)
+        } catch {
+            log += "\nCould not save the download queue: \(error.localizedDescription)\n"
+        }
     }
 
     private var searchField: some View {
