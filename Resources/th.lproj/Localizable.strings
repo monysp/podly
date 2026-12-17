@@ -129,7 +129,6 @@
 "Show duplicate titles" = "แสดงชื่อเพลงซ้ำ";
 "Show songs with duplicate titles" = "แสดงเพลงที่มีชื่อซ้ำ";
 "Fill in missing lyrics or covers for the whole library" = "เติมเนื้อเพลงหรือปกที่ขาดให้ทั้งคลัง";
-"Add all Library songs to the Podly Sync playlist in Music; finish syncing in Finder" = "เพิ่มเพลงทั้งหมดลงเพลย์ลิสต์ Podly Sync ใน Music แล้วซิงก์ต่อใน Finder";
 "Previous track" = "เพลงก่อนหน้า";
 "Next track" = "เพลงถัดไป";
 "Stop and close player" = "หยุดและปิดเครื่องเล่น";

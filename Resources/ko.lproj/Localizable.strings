@@ -129,7 +129,6 @@
 "Show duplicate titles" = "중복 제목 표시";
 "Show songs with duplicate titles" = "중복 제목이 있는 노래 표시";
 "Fill in missing lyrics or covers for the whole library" = "보관함 전체에서 누락된 가사나 커버 채우기";
-"Add all Library songs to the Podly Sync playlist in Music; finish syncing in Finder" = "모든 보관함 노래를 Music의 Podly Sync 플레이리스트에 추가한 뒤 Finder에서 동기화를 완료하세요";
 "Previous track" = "이전 곡";
 "Next track" = "다음 곡";
 "Stop and close player" = "플레이어 중지 및 닫기";

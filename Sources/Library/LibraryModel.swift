@@ -32,7 +32,6 @@ final class LibraryModel: ObservableObject {
     @Published var toast: Toast?
     @Published var busy: Set<URL> = []
     @Published var batchStatus: String?
-    @Published var isSyncingToMusic = false
     @Published private(set) var lyricsNotFoundPaths: Set<String>
 
     private var cancelBatch = false
@@ -76,36 +75,6 @@ final class LibraryModel: ObservableObject {
             guard let self, self.toast?.id == item.id else { return }
             withAnimation(.easeOut(duration: 0.25)) {
                 self.toast = nil
-            }
-        }
-    }
-
-    func sendToMusic() {
-        guard !isSyncingToMusic, !files.isEmpty else { return }
-        isSyncingToMusic = true
-        let paths = files.map { $0.url.path }
-
-        DispatchQueue.global(qos: .userInitiated).async {
-            do {
-                let result = try MusicSyncService.addTracks(paths: paths)
-                DispatchQueue.main.async {
-                    self.isSyncingToMusic = false
-                    if result.failed > 0 {
-                        self.showToast(
-                            "Added \(result.added) · \(result.alreadyPresent) already there · \(result.failed) failed",
-                            error: true
-                        )
-                    } else {
-                        self.showToast(
-                            "Podly Sync ready · added \(result.added), already there \(result.alreadyPresent) · finish in Finder"
-                        )
-                    }
-                }
-            } catch {
-                DispatchQueue.main.async {
-                    self.isSyncingToMusic = false
-                    self.showToast(error.localizedDescription, error: true)
-                }
             }
         }
     }

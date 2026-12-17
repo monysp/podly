@@ -129,7 +129,6 @@
 "Show duplicate titles" = "重複タイトルを表示";
 "Show songs with duplicate titles" = "タイトルが重複する曲を表示";
 "Fill in missing lyrics or covers for the whole library" = "ライブラリ全体の不足している歌詞やカバーを補完";
-"Add all Library songs to the Podly Sync playlist in Music; finish syncing in Finder" = "ライブラリの曲をMusicのPodly Syncプレイリストに追加し、Finderで同期を完了します";
 "Previous track" = "前の曲";
 "Next track" = "次の曲";
 "Stop and close player" = "再生を停止してプレーヤーを閉じる";

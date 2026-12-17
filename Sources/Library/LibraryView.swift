@@ -260,8 +260,14 @@ struct LibraryView: View {
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
 
-                    Button("Stop") { model.stopBatch() }
+                        Button {
+                            model.stopBatch()
+                        } label: {
+                            Label("Stop", systemImage: "xmark")
+                        }
+                        .buttonStyle(.bordered)
                         .controlSize(.small)
+                        .tint(.red)
                 }
             } else {
                 Menu {
@@ -271,36 +277,45 @@ struct LibraryView: View {
                     Label("Complete", systemImage: "wand.and.stars")
                         .font(.system(size: 12))
                 }
-                .menuStyle(.borderlessButton)
+                .menuStyle(.borderedButton)
+                .controlSize(.small)
                 .fixedSize()
                 .disabled(model.toolsMissing || model.files.isEmpty)
                 .help("Fill in missing lyrics or covers for the whole library")
             }
 
             Button {
-                model.sendToMusic()
-            } label: {
-                if model.isSyncingToMusic {
-                    ProgressView().controlSize(.small)
-                } else {
-                    Image(systemName: "arrow.down.to.line")
-                }
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
-            .help("Add all Library songs to the Podly Sync playlist in Music; finish syncing in Finder")
-            .disabled(model.isSyncingToMusic || model.files.isEmpty)
-
-            Button {
                 showDuplicates.toggle()
             } label: {
-                Label(
-                    "\(duplicateTrackURLs.count)",
-                    systemImage: showDuplicates ? "doc.on.doc.fill" : "doc.on.doc"
+                HStack(spacing: 5) {
+                    Image(systemName: showDuplicates ? "doc.on.doc.fill" : "doc.on.doc")
+                        .font(.system(size: 12, weight: .medium))
+
+                    Text("\(duplicateTrackURLs.count)")
+                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(Color.primary.opacity(0.06), in: Capsule())
+                }
+                .foregroundStyle(showDuplicates ? Color.accentColor : Color.secondary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(
+                    showDuplicates ? Color.accentColor.opacity(0.1) : Color.clear,
+                    in: Capsule()
                 )
+                .overlay {
+                    Capsule()
+                        .strokeBorder(
+                            showDuplicates ? Color.accentColor.opacity(0.22) : Color.clear,
+                            lineWidth: 1
+                        )
+                }
+                .contentShape(Capsule())
+                .animation(.easeInOut(duration: 0.15), value: showDuplicates)
             }
             .buttonStyle(.plain)
-            .foregroundStyle(showDuplicates ? Color.accentColor : Color.secondary)
             .accessibilityLabel(showDuplicates ? "Show all songs" : "Show duplicate titles")
             .help(showDuplicates ? "Show all songs" : "Show songs with duplicate titles")
             .disabled(model.files.isEmpty)
@@ -320,7 +335,8 @@ struct LibraryView: View {
             } label: {
                 Label("Sort", systemImage: sortOrder.icon)
             }
-            .menuStyle(.borderlessButton)
+            .menuStyle(.borderedButton)
+            .controlSize(.small)
             .fixedSize()
             .help(LocalizedStringKey("Sort songs by \(sortOrder.title.lowercased())"))
             .disabled(model.files.isEmpty)
@@ -344,10 +360,10 @@ struct LibraryView: View {
             Button {
                 model.reload(folder: folder)
             } label: {
-                Image(systemName: "arrow.clockwise")
+                Label("Refresh", systemImage: "arrow.clockwise")
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
+            .buttonStyle(.bordered)
+            .controlSize(.small)
             .help("Refresh")
         }
         .padding(.horizontal, 20)
