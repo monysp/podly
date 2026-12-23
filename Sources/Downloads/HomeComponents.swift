@@ -59,6 +59,14 @@ struct LogView: View {
     let log: String
     @Environment(\.dismiss) private var dismiss
 
+    private var logLines: [String] {
+        log
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .components(separatedBy: "\n")
+            .map { $0.components(separatedBy: "\r").last ?? "" }
+            .filter { !$0.isEmpty }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             HStack {
@@ -85,17 +93,52 @@ struct LogView: View {
             Divider()
 
             ScrollView {
-                Text(log)
-                    .font(.system(.body, design: .monospaced))
-                    .frame(
-                        maxWidth: .infinity,
-                        alignment: .leading
-                    )
-                    .textSelection(.enabled)
-                    .padding(18)
+                LazyVStack(alignment: .leading, spacing: 6) {
+                    ForEach(Array(logLines.enumerated()), id: \.offset) { item in
+                        Text(item.element)
+                            .font(.system(size: 11, design: .monospaced))
+                            .fontWeight(logWeight(for: item.element))
+                            .foregroundStyle(logColor(for: item.element))
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .background(
+                Color.primary.opacity(0.035),
+                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+            )
+            .padding(14)
         }
-        .frame(width: 620, height: 420)
+        .frame(width: 720, height: 480)
+    }
+
+    private func logColor(for line: String) -> Color {
+        let text = line.lowercased()
+        if ["error", "failed", "could not", "not found", "exited with code"]
+            .contains(where: { text.contains($0) }) {
+            return .red
+        }
+        if ["finished successfully", "download saved", "saved to:"]
+            .contains(where: { text.contains($0) }) {
+            return .green
+        }
+        if ["warning", "trying", "already downloaded"]
+            .contains(where: { text.contains($0) }) {
+            return .orange
+        }
+        return .primary
+    }
+
+    private func logWeight(for line: String) -> Font.Weight {
+        let text = line.lowercased()
+        if ["error", "failed", "could not", "finished successfully", "download saved"]
+            .contains(where: { text.contains($0) }) {
+            return .semibold
+        }
+        return .regular
     }
 }
 
