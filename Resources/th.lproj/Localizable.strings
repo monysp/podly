@@ -125,9 +125,6 @@
 "Recheck" = "ตรวจสอบอีกครั้ง";
 "No songs yet" = "ยังไม่มีเพลง";
 "Songs you download appear here, ready to tag." = "เพลงที่ดาวน์โหลดจะปรากฏที่นี่เพื่อจัดการแท็ก";
-"Show all songs" = "แสดงเพลงทั้งหมด";
-"Show duplicate titles" = "แสดงชื่อเพลงซ้ำ";
-"Show songs with duplicate titles" = "แสดงเพลงที่มีชื่อซ้ำ";
 "Fill in missing lyrics or covers for the whole library" = "เติมเนื้อเพลงหรือปกที่ขาดให้ทั้งคลัง";
 "Previous track" = "เพลงก่อนหน้า";
 "Next track" = "เพลงถัดไป";
@@ -152,8 +149,6 @@
 "spotDL isn’t installed. The log has the install steps." = "ยังไม่ได้ติดตั้ง spotDL ดูวิธีติดตั้งในบันทึก";
 "No song info found. Try artist + title or a Spotify link." = "ไม่พบข้อมูลเพลง ลองค้นหาด้วยชื่อศิลปินและเพลง หรือลิงก์ Spotify";
 "Something went wrong." = "เกิดข้อผิดพลาด";
-"No duplicate song titles found." = "ไม่พบชื่อเพลงซ้ำ";
-"No duplicate songs match “%@”." = "ไม่พบเพลงชื่อซ้ำที่ตรงกับ “%@”";
 "No songs match “%@”." = "ไม่พบเพลงที่ตรงกับ “%@”";
 "Application details and what you can do with Podly." = "ข้อมูลเกี่ยวกับความสามารถ เครื่องมือที่ต้องใช้ และโครงการ Podly";
 "Find, download, and organize music on your Mac." = "ค้นหา ดาวน์โหลด และจัดระเบียบเพลงบน Mac";

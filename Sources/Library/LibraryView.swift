@@ -80,12 +80,30 @@ struct LibraryRow: View {
             .frame(width: 100, alignment: .trailing)
 
             Button(action: onEdit) {
-                Image(systemName: "pencil")
+                Group {
+                    if isBusy {
+                        ProgressView()
+                            .controlSize(.small)
+                    } else {
+                        Image(systemName: "pencil")
+                            .font(.system(size: 12, weight: .medium))
+                    }
+                }
+                .frame(width: 32, height: 32)
+                .background(
+                    Color.primary.opacity(0.05),
+                    in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                )
+                .overlay {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.07), lineWidth: 1)
+                }
             }
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
             .help("Edit tags")
-            .disabled(!file.editable)
+            .accessibilityLabel("Edit tags")
+            .disabled(!file.editable || isBusy)
         }
         .padding(.vertical, 4)
         .opacity(file.editable ? 1 : 0.6)
@@ -102,7 +120,7 @@ struct LibraryRow: View {
             }
         }
         .onTapGesture(count: 2) {
-            if file.editable { onEdit() }
+            if file.editable && !isBusy { onEdit() }
         }
     }
 
@@ -133,8 +151,6 @@ struct LibraryView: View {
             .appendingPathComponent("Desktop/songs").path
 
     @State private var search = ""
-    @State private var showDuplicates = false
-    @State private var duplicateTrackURLs: Set<URL> = []
     @State private var editing: MusicFile?
     @State private var pendingTrash: MusicFile?
     @AppStorage("librarySortOrder")
@@ -150,11 +166,8 @@ struct LibraryView: View {
 
     private var filtered: [MusicFile] {
         let q = search.trimmingCharacters(in: .whitespaces).lowercased()
-        let duplicateURLs = duplicateTrackURLs
 
         let matches = model.files.filter { file in
-            if showDuplicates && !duplicateURLs.contains(file.url) { return false }
-
             guard !q.isEmpty else { return true }
             return [file.title, file.artist, file.album, file.fileName]
                 .joined(separator: " ")
@@ -172,15 +185,6 @@ struct LibraryView: View {
                 return result == .orderedAscending
             }
         case .dateAdded:
-            if showDuplicates {
-                return matches.sorted {
-                    let result = $0.displayTitle.localizedStandardCompare($1.displayTitle)
-                    if result == .orderedSame {
-                        return $0.artist.localizedStandardCompare($1.artist) == .orderedAscending
-                    }
-                    return result == .orderedAscending
-                }
-            }
             return matches.sorted {
                 if $0.addedDate == $1.addedDate {
                     return $0.displayTitle.localizedStandardCompare($1.displayTitle) == .orderedAscending
@@ -210,9 +214,6 @@ struct LibraryView: View {
         .background(theme.canvas)
         .overlay(alignment: .bottom) { toastView }
         .onAppear { model.reload(folder: folder) }
-        .onChange(of: model.files) { files in
-            duplicateTrackURLs = DuplicateTrackMatcher.duplicateURLs(in: files)
-        }
         .onChange(of: customOutputPath) { _ in model.reload(folder: folder) }
         .sheet(item: $editing) { file in
             TrackEditorView(file: file, model: model)
@@ -270,76 +271,67 @@ struct LibraryView: View {
                         .tint(.red)
                 }
             } else {
-                Menu {
-                    Button("Add missing lyrics") { model.startBatch(.lyrics) }
-                    Button("Add missing covers") { model.startBatch(.covers) }
-                } label: {
-                    Label("Complete", systemImage: "wand.and.stars")
-                        .font(.system(size: 12))
-                }
-                .menuStyle(.borderedButton)
-                .controlSize(.small)
-                .fixedSize()
-                .disabled(model.toolsMissing || model.files.isEmpty)
-                .help("Fill in missing lyrics or covers for the whole library")
-            }
-
-            Button {
-                showDuplicates.toggle()
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: showDuplicates ? "doc.on.doc.fill" : "doc.on.doc")
-                        .font(.system(size: 12, weight: .medium))
-
-                    Text("\(duplicateTrackURLs.count)")
-                        .font(.system(size: 10, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
-                        .background(Color.primary.opacity(0.06), in: Capsule())
-                }
-                .foregroundStyle(showDuplicates ? Color.accentColor : Color.secondary)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 5)
-                .background(
-                    showDuplicates ? Color.accentColor.opacity(0.1) : Color.clear,
-                    in: Capsule()
-                )
-                .overlay {
-                    Capsule()
-                        .strokeBorder(
-                            showDuplicates ? Color.accentColor.opacity(0.22) : Color.clear,
-                            lineWidth: 1
-                        )
-                }
-                .contentShape(Capsule())
-                .animation(.easeInOut(duration: 0.15), value: showDuplicates)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(showDuplicates ? "Show all songs" : "Show duplicate titles")
-            .help(showDuplicates ? "Show all songs" : "Show songs with duplicate titles")
-            .disabled(model.files.isEmpty)
-
-            Menu {
-                ForEach(LibrarySortOrder.allCases) { option in
-                    Button {
-                        sortOrderRawValue = option.rawValue
+                HStack(spacing: 4) {
+                    Menu {
+                        Button("Add missing lyrics") { model.startBatch(.lyrics) }
+                        Button("Add missing covers") { model.startBatch(.covers) }
                     } label: {
-                        if sortOrder == option {
-                            Label(option.title, systemImage: "checkmark")
+                        Label("Complete", systemImage: "wand.and.stars")
+                    }
+                    .menuStyle(.borderlessButton)
+                    .controlSize(.small)
+                    .help("Fill in missing lyrics or covers for the whole library")
+                    .disabled(model.toolsMissing || model.files.isEmpty || model.isLoading)
+                    .padding(.horizontal, 9)
+                    .frame(height: 30)
+
+                    Menu {
+                        ForEach(LibrarySortOrder.allCases) { option in
+                            Button {
+                                sortOrderRawValue = option.rawValue
+                            } label: {
+                                if sortOrder == option {
+                                    Label(option.title, systemImage: "checkmark")
+                                } else {
+                                    Text(LocalizedStringKey(option.title))
+                                }
+                            }
+                        }
+                    } label: {
+                        Label("Sort", systemImage: sortOrder.icon)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .controlSize(.small)
+                    .help(LocalizedStringKey("Sort songs by \(sortOrder.title.lowercased())"))
+                    .disabled(model.files.isEmpty || model.isLoading)
+                    .padding(.horizontal, 9)
+                    .frame(height: 30)
+
+                    Button {
+                        model.reload(folder: folder)
+                    } label: {
+                        if model.isLoading {
+                            ProgressView()
+                                .controlSize(.small)
+                                .frame(width: 30, height: 30)
                         } else {
-                            Text(LocalizedStringKey(option.title))
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 12, weight: .medium))
+                                .frame(width: 30, height: 30)
                         }
                     }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("Refresh")
+                    .help("Refresh")
+                    .disabled(model.isLoading || model.isBatching)
                 }
-            } label: {
-                Label("Sort", systemImage: sortOrder.icon)
+                .padding(4)
+                .background(Color.primary.opacity(0.035), in: Capsule())
+                .overlay {
+                    Capsule().strokeBorder(Color.primary.opacity(0.07), lineWidth: 1)
+                }
             }
-            .menuStyle(.borderedButton)
-            .controlSize(.small)
-            .fixedSize()
-            .help(LocalizedStringKey("Sort songs by \(sortOrder.title.lowercased())"))
-            .disabled(model.files.isEmpty)
 
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
@@ -356,15 +348,6 @@ struct LibraryView: View {
                 in: RoundedRectangle(cornerRadius: 8, style: .continuous)
             )
             .frame(width: 170)
-
-            Button {
-                model.reload(folder: folder)
-            } label: {
-                Label("Refresh", systemImage: "arrow.clockwise")
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .help("Refresh")
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 14)
@@ -435,12 +418,7 @@ struct LibraryView: View {
     }
 
     private var emptyFilterMessage: LocalizedStringKey {
-        if showDuplicates {
-            return duplicateTrackURLs.isEmpty
-                ? "No duplicate song titles found."
-                : "No duplicate songs match “\(search)”."
-        }
-        return "No songs match “\(search)”."
+        "No songs match “\(search)”."
     }
 
     private var emptyState: some View {
@@ -469,13 +447,13 @@ struct LibraryView: View {
     @ViewBuilder
     private func rowMenu(_ file: MusicFile) -> some View {
         Button("Edit Tags…") { editing = file }
-            .disabled(!file.editable)
+            .disabled(!file.editable || model.busy.contains(file.url))
 
         Button("Re-tag with spotDL") { model.retag(file) }
-            .disabled(!file.editable)
+            .disabled(!file.editable || model.busy.contains(file.url))
 
         Button("Rename from Tags") { model.rename(file) }
-            .disabled(file.title.isEmpty)
+            .disabled(file.title.isEmpty || model.busy.contains(file.url))
 
         Divider()
 
@@ -486,6 +464,7 @@ struct LibraryView: View {
         Button("Move to Trash…", role: .destructive) {
             pendingTrash = file
         }
+        .disabled(model.busy.contains(file.url))
     }
 
     @ViewBuilder

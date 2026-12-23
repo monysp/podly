@@ -125,9 +125,6 @@
 "Recheck" = "Recheck";
 "No songs yet" = "No songs yet";
 "Songs you download appear here, ready to tag." = "Songs you download appear here, ready to tag.";
-"Show all songs" = "Show all songs";
-"Show duplicate titles" = "Show duplicate titles";
-"Show songs with duplicate titles" = "Show songs with duplicate titles";
 "Fill in missing lyrics or covers for the whole library" = "Fill in missing lyrics or covers for the whole library";
 "Previous track" = "Previous track";
 "Next track" = "Next track";
@@ -152,8 +149,6 @@
 "spotDL isn’t installed. The log has the install steps." = "spotDL isn’t installed. The log has the install steps.";
 "No song info found. Try artist + title or a Spotify link." = "No song info found. Try artist + title or a Spotify link.";
 "Something went wrong." = "Something went wrong.";
-"No duplicate song titles found." = "No duplicate song titles found.";
-"No duplicate songs match “%@”." = "No duplicate songs match “%@”.";
 "No songs match “%@”." = "No songs match “%@”.";
 "Application details and what you can do with Podly." = "Application details and what you can do with Podly.";
 "Find, download, and organize music on your Mac." = "Find, download, and organize music on your Mac.";
