@@ -457,19 +457,89 @@ struct SettingsView: View {
 
     private var aboutSettings: some View {
         VStack(alignment: .leading, spacing: 14) {
-            settingsHeading("About Podly", subtitle: "Application information.")
+            settingsHeading(
+                "About Podly",
+                subtitle: "Application details and what you can do with Podly."
+            )
+
+            settingsCard {
+                HStack(alignment: .top, spacing: 12) {
+                    Image(systemName: "waveform")
+                        .font(.system(size: 20, weight: .medium))
+                        .foregroundStyle(Color.accentColor)
+                        .frame(width: 42, height: 42)
+                        .background(Color.accentColor.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
+
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("Find, download, and organize music on your Mac.")
+                            .font(.system(size: 14, weight: .semibold))
+
+                        Text("Search by title or paste a Spotify or YouTube link.")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.vertical, 6)
+            }
 
             settingsCard {
                 VStack(spacing: 0) {
-                    aboutRow("App", value: "Podly")
+                    aboutRow("Version", value: appVersion)
                     Divider()
-                    aboutRow("Engine", value: "spotDL")
+                    aboutRow("Minimum macOS", value: "macOS 13 or later")
                     Divider()
-                    aboutRow("Interface", value: "SwiftUI")
+                    aboutRow("Download tools", value: "spotDL · yt-dlp")
                     Divider()
-                    aboutRow("Version", value: "1.0")
+                    aboutRow("Additional tools", value: "Python 3 · FFmpeg · mutagen")
+                    Divider()
+                    aboutRow("License", value: "MIT")
                 }
             }
+
+            settingsCard {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("What you can do")
+                        .font(.system(size: 13, weight: .semibold))
+
+                    aboutFeature("arrow.down.circle", "Automatic fallback between spotDL and yt-dlp.")
+                    aboutFeature("tag", "Edit tags, lyrics, and cover art in Library.")
+                    aboutFeature("play.circle", "Play and organize downloaded tracks.")
+                    aboutFeature("music.note.list", "Send tracks to Music and sync with an iPod in Finder.")
+                }
+                .padding(.vertical, 4)
+            }
+
+            HStack {
+                Link(
+                    "Project on GitHub",
+                    destination: URL(string: "https://github.com/monysp/podly")!
+                )
+                .font(.system(size: 12, weight: .medium))
+
+                Spacer()
+
+                Text("Only download content you have permission to access and save.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.trailing)
+            }
+        }
+    }
+
+    private var appVersion: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
+    }
+
+    private func aboutFeature(_ symbol: String, _ title: LocalizedStringKey) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: symbol)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 18)
+
+            Text(title)
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
         }
     }
 

@@ -155,3 +155,16 @@
 "No duplicate song titles found." = "No duplicate song titles found.";
 "No duplicate songs match “%@”." = "No duplicate songs match “%@”.";
 "No songs match “%@”." = "No songs match “%@”.";
+"Application details and what you can do with Podly." = "Application details and what you can do with Podly.";
+"Find, download, and organize music on your Mac." = "Find, download, and organize music on your Mac.";
+"Search by title or paste a Spotify or YouTube link." = "Search by title or paste a Spotify or YouTube link.";
+"Minimum macOS" = "Minimum macOS";
+"Download tools" = "Download tools";
+"Additional tools" = "Additional tools";
+"What you can do" = "What you can do";
+"Automatic fallback between spotDL and yt-dlp." = "Automatic fallback between spotDL and yt-dlp.";
+"Edit tags, lyrics, and cover art in Library." = "Edit tags, lyrics, and cover art in Library.";
+"Play and organize downloaded tracks." = "Play and organize downloaded tracks.";
+"Send tracks to Music and sync with an iPod in Finder." = "Send tracks to Music and sync with an iPod in Finder.";
+"Project on GitHub" = "Project on GitHub";
+"Only download content you have permission to access and save." = "Only download content you have permission to access and save.";

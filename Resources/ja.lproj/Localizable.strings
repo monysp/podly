@@ -155,3 +155,16 @@
 "No duplicate song titles found." = "重複する曲名はありません。";
 "No duplicate songs match “%@”." = "“%@”に一致する重複曲はありません。";
 "No songs match “%@”." = "“%@”に一致する曲はありません。";
+"Application details and what you can do with Podly." = "Podlyの機能、必要なツール、プロジェクトについて説明します。";
+"Find, download, and organize music on your Mac." = "Macで音楽を検索、ダウンロード、整理できます。";
+"Search by title or paste a Spotify or YouTube link." = "曲名で検索するか、SpotifyまたはYouTubeのリンクを貼り付けてください。";
+"Minimum macOS" = "最小macOSバージョン";
+"Download tools" = "ダウンロードエンジン";
+"Additional tools" = "補助ツール";
+"What you can do" = "主な機能";
+"Automatic fallback between spotDL and yt-dlp." = "spotDLに失敗した場合、yt-dlpに自動で切り替えます。";
+"Edit tags, lyrics, and cover art in Library." = "ライブラリでタグ、歌詞、カバーアートを編集できます。";
+"Play and organize downloaded tracks." = "ダウンロードした曲を再生・整理できます。";
+"Send tracks to Music and sync with an iPod in Finder." = "曲をMusicに追加し、FinderからiPodに同期できます。";
+"Project on GitHub" = "GitHubのプロジェクトページ";
+"Only download content you have permission to access and save." = "アクセスして保存する許可のあるコンテンツのみをダウンロードしてください。";

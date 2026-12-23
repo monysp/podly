@@ -155,3 +155,16 @@
 "No duplicate song titles found." = "ไม่พบชื่อเพลงซ้ำ";
 "No duplicate songs match “%@”." = "ไม่พบเพลงชื่อซ้ำที่ตรงกับ “%@”";
 "No songs match “%@”." = "ไม่พบเพลงที่ตรงกับ “%@”";
+"Application details and what you can do with Podly." = "ข้อมูลเกี่ยวกับความสามารถ เครื่องมือที่ต้องใช้ และโครงการ Podly";
+"Find, download, and organize music on your Mac." = "ค้นหา ดาวน์โหลด และจัดระเบียบเพลงบน Mac";
+"Search by title or paste a Spotify or YouTube link." = "ค้นหาด้วยชื่อเพลง หรือวางลิงก์ Spotify หรือ YouTube";
+"Minimum macOS" = "macOS ขั้นต่ำ";
+"Download tools" = "เครื่องมือดาวน์โหลด";
+"Additional tools" = "เครื่องมือเพิ่มเติม";
+"What you can do" = "ความสามารถ";
+"Automatic fallback between spotDL and yt-dlp." = "สลับไปใช้ yt-dlp โดยอัตโนมัติเมื่อ spotDL ไม่สำเร็จ";
+"Edit tags, lyrics, and cover art in Library." = "แก้ไขแท็ก เนื้อเพลง และภาพปกในคลังเพลง";
+"Play and organize downloaded tracks." = "เล่นและจัดระเบียบไฟล์เพลงที่ดาวน์โหลด";
+"Send tracks to Music and sync with an iPod in Finder." = "ส่งเพลงไปยัง Music แล้วซิงก์กับ iPod ผ่าน Finder";
+"Project on GitHub" = "โครงการบน GitHub";
+"Only download content you have permission to access and save." = "ดาวน์โหลดเฉพาะเนื้อหาที่คุณมีสิทธิ์เข้าถึงและบันทึกเท่านั้น";

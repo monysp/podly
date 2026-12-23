@@ -155,3 +155,16 @@
 "No duplicate song titles found." = "중복된 곡 제목이 없습니다.";
 "No duplicate songs match “%@”." = "“%@”와 일치하는 중복 곡이 없습니다.";
 "No songs match “%@”." = "“%@”와 일치하는 곡이 없습니다.";
+"Application details and what you can do with Podly." = "Podly의 기능, 필요한 도구 및 프로젝트 정보를 확인하세요.";
+"Find, download, and organize music on your Mac." = "Mac에서 음악을 찾고 다운로드하고 정리하세요.";
+"Search by title or paste a Spotify or YouTube link." = "제목으로 검색하거나 Spotify 또는 YouTube 링크를 붙여넣으세요.";
+"Minimum macOS" = "최소 macOS";
+"Download tools" = "다운로드 엔진";
+"Additional tools" = "추가 도구";
+"What you can do" = "주요 기능";
+"Automatic fallback between spotDL and yt-dlp." = "spotDL이 실패하면 yt-dlp로 자동 전환합니다.";
+"Edit tags, lyrics, and cover art in Library." = "보관함에서 태그, 가사, 커버 아트를 편집하세요.";
+"Play and organize downloaded tracks." = "다운로드한 트랙을 재생하고 정리하세요.";
+"Send tracks to Music and sync with an iPod in Finder." = "트랙을 Music에 보내고 Finder에서 iPod과 동기화하세요.";
+"Project on GitHub" = "GitHub 프로젝트";
+"Only download content you have permission to access and save." = "접근하고 저장할 권한이 있는 콘텐츠만 다운로드하세요.";
