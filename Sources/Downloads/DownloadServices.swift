@@ -182,7 +182,8 @@ enum BackupDownloadService {
         let matches = await OnlineLookup.searchSongs(searchTerm)
 
         guard let match = matches.first(where: {
-            !$0.album.isEmpty && !$0.year.isEmpty && !$0.track.isEmpty && $0.artworkURL != nil
+            $0.looksLike(title: searchTerm) &&
+            $0.artworkURL != nil
         }),
         let artworkURL = match.artworkURL
         else {
@@ -190,16 +191,13 @@ enum BackupDownloadService {
         }
 
         let trackParts = match.track.split(separator: "/", omittingEmptySubsequences: true)
-        guard let trackNumber = trackParts.first.map(String.init) else {
-            throw BackupError.incompleteMetadata
-        }
         return TrackMetadata(
             title: match.title,
             artist: match.artist,
             album: match.album,
             artworkURL: artworkURL,
             year: match.year,
-            trackNumber: trackNumber,
+            trackNumber: trackParts.first.map(String.init) ?? "",
             trackCount: trackParts.dropFirst().first.map(String.init),
             genre: match.genre.isEmpty ? nil : match.genre
         )
@@ -312,7 +310,16 @@ enum BackupDownloadService {
         let artworkData = try Data(contentsOf: metadata.artworkURL)
         guard !artworkData.isEmpty else { throw BackupError.incompleteMetadata }
         let artworkFile = temporaryFolder.appendingPathComponent("cover.jpg")
-        try artworkData.write(to: artworkFile)
+        if sourceURL != nil {
+            guard let prepared = CoverTool.prepare(data: artworkData, square: true) else {
+                throw BackupError.incompleteMetadata
+            }
+            let preparedURL = URL(fileURLWithPath: prepared.path)
+            defer { try? FileManager.default.removeItem(at: preparedURL) }
+            try prepared.data.write(to: artworkFile)
+        } else {
+            try artworkData.write(to: artworkFile)
+        }
 
         let source: URL
         let selectedTitle: String

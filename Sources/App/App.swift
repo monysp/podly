@@ -137,6 +137,31 @@ extension EnvironmentValues {
     }
 }
 
+private struct OnChangeCompat<Value: Equatable>: ViewModifier {
+    let value: Value
+    let action: (Value) -> Void
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(macOS 14.0, *) {
+            content.onChange(of: value, initial: false) { _, newValue in
+                action(newValue)
+            }
+        } else {
+            content.onChange(of: value, perform: action)
+        }
+    }
+}
+
+extension View {
+    func onChangeCompat<Value: Equatable>(
+        of value: Value,
+        perform action: @escaping (Value) -> Void
+    ) -> some View {
+        modifier(OnChangeCompat(value: value, action: action))
+    }
+}
+
 enum DownloadSource: String, CaseIterable {
     case spotDL
     case ytDlp

@@ -112,11 +112,14 @@ struct LibraryRow: View {
             artwork = nil
             guard file.hasCover else { return }
             let path = file.coverPath
-            let image = await Task.detached(priority: .utility) {
-                NSImage(contentsOfFile: path)
+            let cgImage = await Task.detached(priority: .utility) {
+                CoverTool.thumbnailCGImage(
+                    at: URL(fileURLWithPath: path),
+                    maxPixelSize: 72
+                )
             }.value
-            if let image {
-                artwork = image
+            if let cgImage {
+                artwork = CoverTool.image(from: cgImage)
             }
         }
         .onTapGesture(count: 2) {
@@ -214,7 +217,7 @@ struct LibraryView: View {
         .background(theme.canvas)
         .overlay(alignment: .bottom) { toastView }
         .onAppear { model.reload(folder: folder) }
-        .onChange(of: customOutputPath) { _ in model.reload(folder: folder) }
+        .onChangeCompat(of: customOutputPath) { _ in model.reload(folder: folder) }
         .sheet(item: $editing) { file in
             TrackEditorView(file: file, model: model)
         }

@@ -408,6 +408,7 @@ final class AudioPlayerModel: ObservableObject {
     @Published private(set) var isPlaying = false
     @Published private(set) var currentTime = 0.0
     @Published private(set) var duration = 0.0
+    @Published private(set) var volume = 1.0
     @Published private(set) var playbackError: String?
 
     private let player = AVPlayer()
@@ -421,6 +422,7 @@ final class AudioPlayerModel: ObservableObject {
     }
 
     init() {
+        player.volume = Float(volume)
         timeObserver = player.addPeriodicTimeObserver(
             forInterval: CMTime(seconds: 0.5, preferredTimescale: 600),
             queue: .main
@@ -518,6 +520,12 @@ final class AudioPlayerModel: ObservableObject {
         currentTime = max(0, seconds)
     }
 
+    func setVolume(_ value: Double) {
+        guard value.isFinite else { return }
+        volume = min(max(value, 0), 1)
+        player.volume = Float(volume)
+    }
+
     private func startTrack(at index: Int) {
         guard queue.indices.contains(index) else { return }
         currentIndex = index
@@ -587,6 +595,26 @@ struct MiniPlayerView: View {
 
             Spacer(minLength: 4)
 
+            HStack(spacing: 7) {
+                Image(systemName: player.volume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+
+                Slider(
+                    value: Binding(
+                        get: { player.volume },
+                        set: { player.setVolume($0) }
+                    ),
+                    in: 0...1
+                )
+                .frame(width: 84)
+                .accessibilityLabel("Preview volume")
+                .help("Preview volume")
+            }
+
+            Spacer(minLength: 4)
+
             VStack(spacing: 1) {
                 Slider(
                     value: Binding(
@@ -623,10 +651,13 @@ struct MiniPlayerView: View {
                   track.hasCover
             else { return }
             let path = track.coverPath
-            let image = await Task.detached(priority: .utility) {
-                NSImage(contentsOfFile: path)
+            let cgImage = await Task.detached(priority: .utility) {
+                CoverTool.thumbnailCGImage(
+                    at: URL(fileURLWithPath: path),
+                    maxPixelSize: 96
+                )
             }.value
-            artwork = image
+            artwork = cgImage.map(CoverTool.image(from:))
         }
     }
 

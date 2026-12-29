@@ -188,7 +188,7 @@ struct NowPlayingCard: View {
         }
 
         if let (data, _) = try? await URLSession.shared.data(from: url),
-           let image = NSImage(data: data) {
+           let image = CoverTool.thumbnail(data: data, maxPixelSize: 144) {
             withAnimation(.easeOut(duration: 0.35)) { artwork = image }
         }
     }

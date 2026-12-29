@@ -4,6 +4,46 @@ import AVFoundation
 import Foundation
 import UniformTypeIdentifiers
 
+private final class DownloadOutputStats {
+    private(set) var downloaded = 0
+    private(set) var skipped = 0
+    private(set) var lookupErrors = 0
+    private(set) var noResults = 0
+    private var tail = ""
+
+    func reset() {
+        downloaded = 0
+        skipped = 0
+        lookupErrors = 0
+        noResults = 0
+        tail = ""
+    }
+
+    func append(_ text: String) {
+        let previousTail = tail
+        let combined = (previousTail + text).lowercased()
+        let boundary = combined.index(combined.startIndex, offsetBy: previousTail.count)
+
+        downloaded += count("downloaded \"", in: combined, after: boundary)
+        skipped += count("skipping", in: combined, after: boundary)
+        lookupErrors += count("lookuperror", in: combined, after: boundary)
+        noResults += count("no results found", in: combined, after: boundary)
+        tail = String(combined.suffix(15))
+    }
+
+    private func count(_ marker: String, in text: String, after boundary: String.Index) -> Int {
+        var matches = 0
+        var start = text.startIndex
+
+        while let range = text.range(of: marker, range: start..<text.endIndex) {
+            if range.upperBound > boundary { matches += 1 }
+            start = range.upperBound
+        }
+
+        return matches
+    }
+}
+
 // MARK: - Home
 
 struct HomeView: View {
@@ -19,7 +59,7 @@ struct HomeView: View {
     @State private var completedTracks = 0
     @State private var withinTrack = 0.0
     @State private var metadataLoaded = false
-    @State private var downloadOutput = ""
+    @State private var outputStats = DownloadOutputStats()
     @State private var recentFiles: [RecentFile] = []
     @State private var lookupFailed = false
     @State private var missedCount = 0
@@ -35,8 +75,6 @@ struct HomeView: View {
     @State private var downloadControl: DownloadJobControl?
     @State private var showQueue = false
     @State private var nextSourceOverride: DownloadSource?
-
-    private let ticker = Timer.publish(every: 0.5, on: .main, in: .common).autoconnect()
 
     @AppStorage("customOutputFolderPath")
     private var customOutputPath: String =
@@ -152,15 +190,25 @@ struct HomeView: View {
                 appeared = true
             }
         }
-        .onChange(of: downloadQueue) { queue in
+        .onChangeCompat(of: downloadQueue) { queue in
             saveDownloadQueue(queue)
         }
-        .onChange(of: downloadStatus) { _ in loadRecent() }
-        .onChange(of: customOutputPath) { _ in loadRecent() }
+        .onChangeCompat(of: downloadStatus) { _ in loadRecent() }
+        .onChangeCompat(of: customOutputPath) { _ in loadRecent() }
         .sheet(isPresented: $showLogs) {
             LogView(log: log)
         }
-        .onReceive(ticker) { _ in tick() }
+        .task(id: isDownloading) {
+            guard isDownloading else { return }
+            while !Task.isCancelled {
+                do {
+                    try await Task.sleep(for: .milliseconds(500))
+                } catch {
+                    return
+                }
+                tick()
+            }
+        }
     }
 
     private func restoreDownloadQueueIfNeeded() {
@@ -754,18 +802,15 @@ struct HomeView: View {
         withinTrack += (cap - withinTrack) * 0.035
     }
 
-    private func finishedTrackCount(in output: String) -> Int {
-        let text = output.lowercased()
-        let downloaded = text.components(separatedBy: "downloaded \"").count - 1
-        let skipped = text.components(separatedBy: "skipping").count - 1
-        return downloaded + skipped
-    }
-
     private func handleOutput(_ text: String) {
         log += text
-        downloadOutput += text
+        outputStats.append(text)
 
-        let finished = min(finishedTrackCount(in: downloadOutput), tracks.count)
+        updateCompletedTrackCount()
+    }
+
+    private func updateCompletedTrackCount() {
+        let finished = min(outputStats.downloaded + outputStats.skipped, tracks.count)
         if finished > completedTracks {
             withAnimation(.easeInOut(duration: 0.3)) {
                 completedTracks = finished
@@ -809,7 +854,7 @@ struct HomeView: View {
 
         createOutputFolderIfNeeded()
 
-        downloadOutput = ""
+        outputStats.reset()
         completedTracks = 0
         withinTrack = 0
         metadataLoaded = false
@@ -907,7 +952,7 @@ struct HomeView: View {
     }
 
     private func startSpotDL(input: String, fallbackToYtDlp: Bool) {
-        downloadOutput = ""
+        outputStats.reset()
         completedTracks = 0
         withinTrack = 0
         metadataLoaded = false
@@ -975,6 +1020,7 @@ struct HomeView: View {
                     withAnimation(.spring(response: 0.45, dampingFraction: 0.85)) {
                         tracks = metadata.tracks
                     }
+                    updateCompletedTrackCount()
                     log += "Found \(metadata.tracks.count) track(s).\n\n"
                 } else {
                     withAnimation(.spring(response: 0.45, dampingFraction: 0.85)) {
@@ -1016,7 +1062,7 @@ struct HomeView: View {
         metadataQuery: String,
         fallbackToSpotDL: Bool
     ) {
-        downloadOutput = ""
+        outputStats.reset()
         completedTracks = 0
         withinTrack = 0
         metadataLoaded = false
@@ -1044,6 +1090,7 @@ struct HomeView: View {
                     tracks = [metadata.trackInfo]
                     metadataLoaded = true
                 }
+                updateCompletedTrackCount()
                 log += "Found complete track metadata and cover art.\n"
 
                 let destinationFolder = outputFolder
@@ -1239,20 +1286,13 @@ struct HomeView: View {
         }
 
         let output = log.lowercased()
-        let raw = downloadOutput.lowercased()
-        let downloaded = raw.components(separatedBy: "downloaded \"").count - 1
-        let skipped = raw.components(separatedBy: "skipping").count - 1
-        let missed = max(
-            raw.components(separatedBy: "lookuperror").count - 1,
-            raw.components(separatedBy: "no results found").count - 1
-        )
+        let downloaded = outputStats.downloaded
+        let skipped = outputStats.skipped
+        let missed = max(outputStats.lookupErrors, outputStats.noResults)
         missedCount = missed
 
-        // ตรวจจับ LookupError หรือ No results found ทั้งใน raw output และ log
-        let hasLookupError = raw.contains("lookuperror") ||
-                             raw.contains("no results found") ||
-                             output.contains("lookuperror") ||
-                             output.contains("no results found for song")
+        let hasLookupError = output.contains("lookuperror") ||
+                             output.contains("no results found")
 
         let detectedStatus: DownloadStatus
 

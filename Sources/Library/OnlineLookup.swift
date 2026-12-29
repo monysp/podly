@@ -3,6 +3,7 @@ import AppKit
 import AVFoundation
 import Foundation
 import UniformTypeIdentifiers
+import ImageIO
 
 // MARK: - Online Lookup (Apple Music search + LRCLIB lyrics)
 
@@ -57,6 +58,11 @@ struct OnlineMatch: Identifiable, Equatable {
     }
 }
 
+struct PreparedCover: Sendable {
+    let path: String
+    let data: Data
+}
+
 enum OnlineLookup {
     struct Lyrics {
         var plain: String?
@@ -109,13 +115,13 @@ enum OnlineLookup {
         return []
     }
 
-    static func cover(url: URL) async -> (path: String, image: NSImage)? {
+    static func cover(url: URL) async -> PreparedCover? {
         guard let data = await fetch(url) else { return nil }
         return CoverTool.prepare(data: data)
     }
 
     /// Best-effort cover for a song, only when the result clearly matches the title.
-    static func cover(title: String, artist: String) async -> (path: String, image: NSImage)? {
+    static func cover(title: String, artist: String) async -> PreparedCover? {
         let matches = await searchSongs("\(artist) \(title)")
 
         guard let match = matches.first(where: { $0.looksLike(title: title) }),
@@ -180,8 +186,46 @@ enum OnlineLookup {
 }
 
 enum CoverTool {
-    /// Re-encodes any image as a JPEG (max 1200 px) so it’s small and works in every player.
-    static func prepare(data: Data) -> (path: String, image: NSImage)? {
+    static func thumbnailCGImage(at url: URL, maxPixelSize: Int) -> CGImage? {
+        guard maxPixelSize > 0,
+              let source = CGImageSourceCreateWithURL(url as CFURL, nil)
+        else { return nil }
+        return thumbnail(from: source, maxPixelSize: maxPixelSize)
+    }
+
+    static func thumbnail(data: Data, maxPixelSize: Int) -> NSImage? {
+        guard maxPixelSize > 0,
+              let source = CGImageSourceCreateWithData(data as CFData, nil)
+        else { return nil }
+        guard let cgImage = thumbnail(from: source, maxPixelSize: maxPixelSize) else { return nil }
+        return image(from: cgImage)
+    }
+
+    private static func thumbnail(from source: CGImageSource, maxPixelSize: Int) -> CGImage? {
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+            kCGImageSourceShouldCacheImmediately: true
+        ]
+        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(
+            source,
+            0,
+            options as CFDictionary
+        ) else { return nil }
+
+        return cgImage
+    }
+
+    static func image(from cgImage: CGImage) -> NSImage {
+        return NSImage(
+            cgImage: cgImage,
+            size: NSSize(width: cgImage.width, height: cgImage.height)
+        )
+    }
+
+    /// Re-encodes any image as a JPEG (max 1200 px), optionally padding it to a square.
+    static func prepare(data: Data, square: Bool = false) -> PreparedCover? {
         guard let source = NSImage(data: data),
               let cg = source.cgImage(forProposedRect: nil, context: nil, hints: nil)
         else { return nil }
@@ -189,7 +233,9 @@ enum CoverTool {
         let width = CGFloat(cg.width)
         let height = CGFloat(cg.height)
         let scale = min(1, 1200 / max(width, height))
-        let size = NSSize(width: (width * scale).rounded(), height: (height * scale).rounded())
+        let imageSize = NSSize(width: (width * scale).rounded(), height: (height * scale).rounded())
+        let canvasSide = max(imageSize.width, imageSize.height)
+        let size = square ? NSSize(width: canvasSide, height: canvasSide) : imageSize
 
         guard let rep = NSBitmapImageRep(
             bitmapDataPlanes: nil,
@@ -208,7 +254,11 @@ enum CoverTool {
         NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
         NSColor.white.setFill()
         NSRect(origin: .zero, size: size).fill()
-        NSImage(cgImage: cg, size: size).draw(in: NSRect(origin: .zero, size: size))
+        let origin = NSPoint(
+            x: (size.width - imageSize.width) / 2,
+            y: (size.height - imageSize.height) / 2
+        )
+        NSImage(cgImage: cg, size: imageSize).draw(in: NSRect(origin: origin, size: imageSize))
         NSGraphicsContext.restoreGraphicsState()
 
         guard let jpeg = rep.representation(
@@ -225,6 +275,6 @@ enum CoverTool {
             return nil
         }
 
-        return (file.path, NSImage(data: jpeg) ?? source)
+        return PreparedCover(path: file.path, data: jpeg)
     }
 }

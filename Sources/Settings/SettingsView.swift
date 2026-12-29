@@ -19,7 +19,7 @@ private enum SettingsCategory: String, CaseIterable, Identifiable {
         switch self {
         case .appearance: return "Appearance"
         case .language: return "Language"
-        case .sources: return "Download Sources"
+        case .sources: return "Sources"
         case .tools: return "Tools"
         case .about: return "About"
         }
@@ -93,7 +93,7 @@ struct SettingsView: View {
         .background(theme.canvas)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .navigationTitle("Settings")
-        .onChange(of: selectedCategory) { category in
+        .onChangeCompat(of: selectedCategory) { category in
             if category == .tools && toolCheckStates.isEmpty {
                 checkRequiredTools()
             }

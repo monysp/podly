@@ -381,12 +381,13 @@ struct TrackEditorView: View {
 
     private func setCover(from url: URL) {
         guard let data = try? Data(contentsOf: url),
-              let prepared = CoverTool.prepare(data: data)
+              let prepared = CoverTool.prepare(data: data),
+              let image = NSImage(data: prepared.data)
         else {
             message = EditorMessage(text: "That file isn’t a readable image.", isError: true)
             return
         }
-        applyCover(prepared)
+        applyCover((path: prepared.path, image: image))
     }
 
     private func applyCover(_ prepared: (path: String, image: NSImage)) {
@@ -443,7 +444,11 @@ struct TrackEditorView: View {
 
         Task { @MainActor in
             if let prepared = await OnlineLookup.cover(url: url) {
-                applyCover(prepared)
+                guard let image = NSImage(data: prepared.data) else {
+                    message = EditorMessage(text: "That file isn’t a readable image.", isError: true)
+                    return
+                }
+                applyCover((path: prepared.path, image: image))
             }
         }
     }
