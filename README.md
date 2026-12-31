@@ -1,45 +1,67 @@
-# Podly
+<p align="center">
+  <img src="Podly.png" alt="โลโก้ Podly" width="128">
+</p>
 
-Podly is a native macOS app for downloading, organizing, and playing music. Search by song and artist or paste a Spotify, YouTube, or SoundCloud link.
+<h1 align="center">Podly</h1>
 
-Podly is not affiliated with Spotify, spotDL, yt-dlp, or Apple Music.
+<p align="center">
+  ดาวน์โหลดและจัดระเบียบเพลงบน Mac ก่อนส่งเข้า Music เพื่อซิงก์กับ iPod
+</p>
 
-## Features
+Podly เป็นแอป macOS สำหรับค้นหาและดาวน์โหลดเพลง จัดการไฟล์และข้อมูลเพลง
+แล้วส่งเพลงไปยังแอป Music เพื่อซิงก์กับ iPod ผ่าน Finder
 
-- Download with spotDL or yt-dlp, with automatic fallback and a queue.
-- Download tracks from supported SoundCloud links.
-- Browse and play your library; edit tags, lyrics, and artwork.
-- View library statistics including storage, duration, formats, artists, albums, and genres.
-- Send tracks to Music for syncing with an iPod through Finder.
-- Check spotDL, yt-dlp, FFmpeg, and mutagen in **Settings → Tools**.
-- Choose from eight themes and four languages: English, Thai, Korean, and Japanese.
+## ทำอะไรได้บ้าง
 
-## Requirements
+- ค้นหาเพลงด้วยชื่อเพลงและศิลปิน หรือวางลิงก์ Spotify, YouTube และ SoundCloud ที่รองรับ
+- ดาวน์โหลดด้วย spotDL หรือ yt-dlp พร้อมสลับไปใช้อีกตัวเมื่อจำเป็น
+- จัดการคลังเพลง: แก้ไขแท็ก เนื้อเพลง และภาพปก
+- ดูสถิติจำนวนเพลง พื้นที่จัดเก็บ ระยะเวลา รูปแบบไฟล์ ศิลปิน อัลบั้ม และแนวเพลง
+- ส่งเพลงเข้า Music แล้วซิงก์กับ iPod ผ่าน Finder
+- ใช้งานได้ 4 ภาษา: English, ไทย, 한국어 และ日本語
 
-- macOS 13 or later and Xcode Command Line Tools.
-- Python 3, spotDL, yt-dlp, FFmpeg, and mutagen.
+## ติดตั้งเครื่องมือที่ต้องใช้
 
-Install the tools:
+ต้องใช้ macOS 13 ขึ้นไป หากต้องการ Build จากซอร์สโค้ด ให้ติดตั้ง Xcode Command Line Tools ด้วย
+
+ติดตั้งเครื่องมือดาวน์โหลดและจัดการแท็ก:
 
 ```bash
 python3 -m pip install spotdl mutagen
 brew install yt-dlp ffmpeg
 ```
 
-## Build and run
+## Build และเปิดแอป
+
+โคลนโปรเจกต์และเข้าโฟลเดอร์:
+
+```bash
+git clone https://github.com/monysp/podly.git
+cd podly
+```
+
+จากนั้น Build และเปิดแอป:
 
 ```bash
 ./build.command
 ```
 
-## Quick start
+ตัวแอปจะอยู่ที่ `build/Podly.app` และสคริปต์จะเปิดแอปหลัง Build เสร็จ
 
-1. In **Settings → Tools**, check that the required tools are ready.
-2. On **Home**, choose the download folder, then search for a song or paste a Spotify, YouTube, or SoundCloud link.
-3. Use **Library** to play and manage downloaded tracks.
+## เริ่มใช้งาน
 
-To sync tracks to an iPod, choose **Send to Music** in Library, then select the `Podly Sync` playlist in Finder.
+1. เปิด **Settings → Tools** แล้วตรวจสอบว่าเครื่องมือที่ต้องใช้พร้อมใช้งาน
+2. ใน **Home** เลือกโฟลเดอร์ดาวน์โหลด แล้วค้นหาชื่อเพลงหรือวางลิงก์เพลง
+3. ไปที่ **Library** เพื่อเล่นเพลง แก้ไขข้อมูลเพลง และจัดการภาพปกหรือเนื้อเพลง
+4. เลือก **Send to Music** ใน Library เพื่อส่งเพลงไปยังแอป Music
+5. ซิงก์กับ iPod โดยเลือกเพลย์ลิสต์ `Podly Sync` ใน Finder
 
-Use Podly only to download content you have the right to access and save. Follow applicable terms of service and copyright laws.
+## ข้อควรรู้
 
-MIT License. See [LICENSE](LICENSE).
+- การดาวน์โหลดจาก SoundCloud ขึ้นอยู่กับว่าลิงก์และเสียงนั้นเข้าถึงได้ผ่านเครื่องมือที่รองรับหรือไม่
+- Podly ไม่ได้สังกัด Spotify, spotDL, yt-dlp หรือ Apple Music
+- ดาวน์โหลดเฉพาะเนื้อหาที่คุณมีสิทธิ์เข้าถึงและบันทึก และปฏิบัติตามข้อกำหนดของบริการกับกฎหมายที่เกี่ยวข้อง
+
+## ใบอนุญาต
+
+เผยแพร่ภายใต้ MIT License ดูรายละเอียดใน [LICENSE](LICENSE)
