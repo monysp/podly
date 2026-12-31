@@ -168,13 +168,45 @@ enum BackupDownloadService {
         return components.url
     }
 
+    static func soundCloudURL(from input: String) -> URL? {
+        guard let components = URLComponents(string: input.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let scheme = components.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let host = components.host?.lowercased(),
+              [
+                  "soundcloud.com",
+                  "www.soundcloud.com",
+                  "m.soundcloud.com",
+                  "on.soundcloud.com",
+                  "snd.sc",
+                  "soundcloud.app.link"
+              ].contains(host),
+              !components.path.split(separator: "/").isEmpty
+        else { return nil }
+        return components.url
+    }
+
     static func lookupMetadata(
         query: String,
         control: DownloadJobControl? = nil
     ) async throws -> TrackMetadata {
+        if let soundCloudURL = soundCloudURL(from: query) {
+            return try await Task.detached(priority: .userInitiated) {
+                try directMetadata(
+                    from: soundCloudURL,
+                    sourceName: "SoundCloud",
+                    control: control
+                )
+            }.value
+        }
+
         if let videoURL = youtubeURL(from: query) {
             return try await Task.detached(priority: .userInitiated) {
-                try youtubeMetadata(from: videoURL, control: control)
+                try directMetadata(
+                    from: videoURL,
+                    sourceName: "YouTube",
+                    control: control
+                )
             }.value
         }
 
@@ -203,8 +235,9 @@ enum BackupDownloadService {
         )
     }
 
-    private static func youtubeMetadata(
+    private static func directMetadata(
         from url: URL,
+        sourceName: String,
         control: DownloadJobControl?
     ) throws -> TrackMetadata {
         let process = Process()
@@ -221,7 +254,12 @@ enum BackupDownloadService {
         ]
         let output = try run(process, control: control)
         guard let data = output.data(using: .utf8),
-              let info = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let info = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else {
+            throw BackupError.incompleteMetadata
+        }
+
+        guard
               let title = (info["track"] as? String ?? info["title"] as? String)?
                 .trimmingCharacters(in: .whitespacesAndNewlines),
               !title.isEmpty
@@ -249,7 +287,7 @@ enum BackupDownloadService {
         let artist = ["artist", "creator", "channel", "uploader"]
             .compactMap { info[$0] as? String }
             .first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-            ?? "YouTube"
+            ?? sourceName
         return TrackMetadata(
             title: title,
             artist: artist,
@@ -324,8 +362,11 @@ enum BackupDownloadService {
         let source: URL
         let selectedTitle: String
         if let sourceURL {
-            guard youtubeURL(from: sourceURL.absoluteString) != nil else {
-                throw BackupError.commandFailed("The provided YouTube URL is not supported.")
+            let isSupportedDirectURL =
+                youtubeURL(from: sourceURL.absoluteString) != nil ||
+                soundCloudURL(from: sourceURL.absoluteString) != nil
+            guard isSupportedDirectURL else {
+                throw BackupError.commandFailed("The provided music URL is not supported.")
             }
             source = sourceURL
             selectedTitle = metadata.title
@@ -350,8 +391,11 @@ enum BackupDownloadService {
         let audioTemplate = temporaryFolder.appendingPathComponent("audio.%(ext)s").path
         let downloadProcess = Process()
         downloadProcess.executableURL = URL(fileURLWithPath: ytDlp)
-        downloadProcess.arguments = [
-            "--no-playlist",
+        var downloadArguments = ["--no-playlist"]
+        if soundCloudURL(from: source.absoluteString) != nil {
+            downloadArguments += ["--format", "download/bestaudio/best"]
+        }
+        downloadArguments += [
             "--extract-audio",
             "--audio-format", "mp3",
             "--ffmpeg-location",
@@ -359,6 +403,7 @@ enum BackupDownloadService {
             "--output", audioTemplate,
             source.absoluteString
         ]
+        downloadProcess.arguments = downloadArguments
 
         let downloadOutput = try run(downloadProcess, control: control)
         guard let audioFile = try FileManager.default.contentsOfDirectory(

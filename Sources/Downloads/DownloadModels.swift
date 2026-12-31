@@ -17,6 +17,9 @@ struct SidebarView: View {
 
                 Label("Library", systemImage: "books.vertical")
                     .tag(AppPage.library)
+
+                Label("Statistics", systemImage: "chart.bar")
+                    .tag(AppPage.statistics)
             }
 
             Section("App") {
@@ -65,7 +68,7 @@ enum DownloadStatus {
 
     var subtitle: String {
         switch self {
-        case .ready: return "Enter a song or Spotify link to begin."
+        case .ready: return "Enter a song, artist, or Spotify, YouTube, or SoundCloud link to begin."
         case .downloading: return "spotDL is searching and downloading your song…"
         case .success: return "The song was saved successfully."
         case .notFound: return "spotDL could not find a matching song."

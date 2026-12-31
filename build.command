@@ -3,6 +3,7 @@
 set -e
 
 APP_NAME="Podly"
+APP_VERSION="1.1.0"
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 BUILD="$ROOT/build"
 APP="$BUILD/$APP_NAME.app"
@@ -64,10 +65,10 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <string>APPL</string>
 
     <key>CFBundleVersion</key>
-    <string>1.0</string>
+    <string>$APP_VERSION</string>
 
     <key>CFBundleShortVersionString</key>
-    <string>1.0</string>
+    <string>$APP_VERSION</string>
 
     <key>CFBundleLocalizations</key>
     <array>

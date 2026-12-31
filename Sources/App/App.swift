@@ -190,6 +190,7 @@ enum DownloadSource: String, CaseIterable {
 enum AppPage: Hashable {
     case home
     case library
+    case statistics
     case settings
 }
 
@@ -222,6 +223,9 @@ struct ContentView: View {
 
                     if page == .library {
                         LibraryView()
+                            .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                    } else if page == .statistics {
+                        StatisticsView()
                             .transition(.opacity.combined(with: .scale(scale: 0.98)))
                     } else if page == .settings {
                         SettingsView()

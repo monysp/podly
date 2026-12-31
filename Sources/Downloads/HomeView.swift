@@ -246,7 +246,7 @@ struct HomeView: View {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
 
-            TextField("Song, artist, Spotify, or YouTube URL", text: $query)
+            TextField("Song, artist, Spotify, YouTube, or SoundCloud URL", text: $query)
                 .textFieldStyle(.plain)
                 .font(.system(size: 15))
                 .onSubmit { download() }
@@ -519,7 +519,8 @@ struct HomeView: View {
             .trimmingCharacters(in: .whitespacesAndNewlines),
               text.lowercased().hasPrefix("http"),
               text.lowercased().contains("spotify") ||
-                BackupDownloadService.youtubeURL(from: text) != nil
+                BackupDownloadService.youtubeURL(from: text) != nil ||
+                BackupDownloadService.soundCloudURL(from: text) != nil
         else { return nil }
         return text
     }
@@ -551,7 +552,7 @@ struct HomeView: View {
                 Text("Download music")
                     .font(.system(size: 24, weight: .semibold))
 
-                Text("Search for a song, or paste a Spotify or YouTube link.")
+                Text("Search for a song, or paste a Spotify, YouTube, or SoundCloud link.")
                     .font(.system(size: 13))
                     .foregroundStyle(.secondary)
             }
@@ -679,12 +680,12 @@ struct HomeView: View {
                 ? "Saved to “\(folder)” · no song info found"
                 : "Saved to “\(folder)”"
         case .duplicate: return "Already in “\(folder)”"
-        case .notFound: return "No results found. Try another spelling or a Spotify link."
+        case .notFound: return "No results found. Try another spelling or a music link."
         case .failed:
             return spotdlMissing
                 ? "spotDL isn’t installed. The log has the install steps."
                 : (lookupFailed
-                    ? "No song info found. Try artist + title or a Spotify link."
+                    ? "No song info found. Try artist + title or a music link."
                     : "Something went wrong.")
         case .ready, .downloading: return ""
         }
@@ -847,7 +848,8 @@ struct HomeView: View {
         cancelHomeReset()
         let sourceOverride = nextSourceOverride
         let youtubeURL = BackupDownloadService.youtubeURL(from: input)
-        activeDownloadSource = youtubeURL == nil
+        let soundCloudURL = BackupDownloadService.soundCloudURL(from: input)
+        activeDownloadSource = youtubeURL == nil && soundCloudURL == nil
             ? (nextSourceOverride ?? primaryDownloadSource)
             : .ytDlp
         nextSourceOverride = nil
@@ -872,11 +874,11 @@ struct HomeView: View {
             "Input: \(input)\n" +
             "Destination: \(outputFolder.path)\n\n"
 
-        if youtubeURL != nil || activeDownloadSource == .ytDlp {
+        if youtubeURL != nil || soundCloudURL != nil || activeDownloadSource == .ytDlp {
             runBackupDownload(
                 input: input,
                 metadataQuery: input,
-                fallbackToSpotDL: sourceOverride == nil && youtubeURL == nil
+                fallbackToSpotDL: sourceOverride == nil && youtubeURL == nil && soundCloudURL == nil
             )
         } else {
             startSpotDL(input: input, fallbackToYtDlp: true)
@@ -1096,6 +1098,7 @@ struct HomeView: View {
                 let destinationFolder = outputFolder
                 let searchQuery = "\(metadata.artist) - \(metadata.title)"
                 let sourceURL = BackupDownloadService.youtubeURL(from: input)
+                    ?? BackupDownloadService.soundCloudURL(from: input)
                 let (savedURL, output) = try await Task.detached(priority: .userInitiated) {
                     try BackupDownloadService.download(
                         metadata: metadata,

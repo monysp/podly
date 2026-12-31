@@ -474,7 +474,7 @@ struct SettingsView: View {
                         Text("Find, download, and organize music on your Mac.")
                             .font(.system(size: 14, weight: .semibold))
 
-                        Text("Search by title or paste a Spotify or YouTube link.")
+                        Text("Search by title or paste a Spotify, YouTube, or SoundCloud link.")
                             .font(.system(size: 12))
                             .foregroundStyle(.secondary)
                     }
@@ -502,6 +502,10 @@ struct SettingsView: View {
                         .font(.system(size: 13, weight: .semibold))
 
                     aboutFeature("arrow.down.circle", "Automatic fallback between spotDL and yt-dlp.")
+                    aboutFeature(
+                        "arrow.down.to.line",
+                        "Download tracks from supported SoundCloud links."
+                    )
                     aboutFeature("tag", "Edit tags, lyrics, and cover art in Library.")
                     aboutFeature("play.circle", "Play and organize downloaded tracks.")
                     aboutFeature("music.note.list", "Send tracks to Music and sync with an iPod in Finder.")
@@ -527,7 +531,7 @@ struct SettingsView: View {
     }
 
     private var appVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.1.0"
     }
 
     private func aboutFeature(_ symbol: String, _ title: LocalizedStringKey) -> some View {
