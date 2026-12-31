@@ -166,6 +166,16 @@
 "Only download content you have permission to access and save." = "Only download content you have permission to access and save.";
 "Preview volume" = "Preview volume";
 "Statistics" = "Statistics";
+"Collection" = "Collection";
+"A quick overview of your music library" = "A quick overview of your music library";
+"Storage & Duration" = "Storage & Duration";
+"Space used and average track details" = "Space used and average track details";
+"Metadata" = "Metadata";
+"Artwork, lyrics and tag completeness" = "Artwork, lyrics and tag completeness";
+"Activity & Timeline" = "Activity & Timeline";
+"Recent additions, file types and release years" = "Recent additions, file types and release years";
+"Most Common" = "Most Common";
+"Artists, albums and genres with the most tracks" = "Artists, albums and genres with the most tracks";
 "Refresh" = "Refresh";
 "Tracks" = "Tracks";
 "Artists" = "Artists";

@@ -36,6 +36,10 @@ final class LibraryModel: ObservableObject {
 
     private var cancelBatch = false
     private let lyricsNotFoundDefaultsKey = "lyricsNotFoundPaths"
+    private var loadedFolderPath: String?
+    private var loadedFolderModificationDate: Date?
+    private var scanningFolderPath: String?
+    private var pendingReload: (folder: URL, force: Bool)?
 
     let coverDir = FileManager.default.temporaryDirectory
         .appendingPathComponent("spotdl-covers").path
@@ -81,53 +85,99 @@ final class LibraryModel: ObservableObject {
 
     // MARK: Loading
 
-    func reload(folder: URL) {
+    func reload(folder: URL, force: Bool = false) {
+        let folderModificationDate = Self.modificationDate(of: folder)
+        if !force,
+           loadedFolderPath == folder.path,
+           loadedFolderModificationDate == folderModificationDate {
+            return
+        }
+
+        if isLoading {
+            if scanningFolderPath == folder.path && !force {
+                pendingReload = nil
+                return
+            }
+            pendingReload = (folder, force)
+            return
+        }
+
         isLoading = true
+        scanningFolderPath = folder.path
+        let fileCache: [String: [String: Any]] = force
+            ? [:]
+            : Dictionary(uniqueKeysWithValues: files.map { file in
+                (
+                    file.url.path,
+                    [
+                        "mtime": file.modifiedDate.timeIntervalSince1970,
+                        "size": file.fileSizeBytes
+                    ]
+                )
+            })
 
         DispatchQueue.global(qos: .userInitiated).async {
             let result = TagService.run([
                 "action": "scan",
                 "folder": folder.path,
-                "coverDir": self.coverDir
+                "coverDir": self.coverDir,
+                "cache": fileCache
             ])
 
             var list: [MusicFile] = []
+            var unchangedPaths: [String] = []
             var missing = false
 
             if let items = result["files"] as? [[String: Any]] {
                 list = items.map { MusicFile(json: $0) }
+                unchangedPaths = result["unchanged"] as? [String] ?? []
             } else {
                 missing = true
                 list = LibraryModel.plainListing(folder)
             }
 
             DispatchQueue.main.async {
+                self.isLoading = false
+                self.scanningFolderPath = nil
+                if let pendingReload = self.pendingReload {
+                    self.pendingReload = nil
+                    self.reload(folder: pendingReload.folder, force: pendingReload.force)
+                    return
+                }
+
+                if !missing, !unchangedPaths.isEmpty {
+                    let cachedFiles = Dictionary(uniqueKeysWithValues: self.files.map {
+                        ($0.url.path, $0)
+                    })
+                    list += unchangedPaths.compactMap { cachedFiles[$0] }
+                    list.sort { $0.modifiedDate > $1.modifiedDate }
+                }
                 self.files = list
                 self.toolsMissing = missing
-                self.isLoading = false
+                self.loadedFolderPath = folder.path
+                self.loadedFolderModificationDate = Self.modificationDate(of: folder)
             }
         }
+    }
+
+    private static func modificationDate(of folder: URL) -> Date? {
+        try? folder.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
     }
 
     /// File names only — used when tags can’t be read.
     private static func plainListing(_ folder: URL) -> [MusicFile] {
         let audio: Set<String> = ["mp3", "m4a", "flac", "ogg", "opus", "wav"]
-        let keys: [URLResourceKey] = [.contentModificationDateKey]
 
         let urls = (try? FileManager.default.contentsOfDirectory(
             at: folder,
-            includingPropertiesForKeys: keys,
+            includingPropertiesForKeys: [.fileSizeKey, .creationDateKey, .contentModificationDateKey],
             options: [.skipsHiddenFiles]
         )) ?? []
 
         return urls
             .filter { audio.contains($0.pathExtension.lowercased()) }
-            .sorted {
-                let a = (try? $0.resourceValues(forKeys: Set(keys)).contentModificationDate) ?? .distantPast
-                let b = (try? $1.resourceValues(forKeys: Set(keys)).contentModificationDate) ?? .distantPast
-                return a > b
-            }
             .map { MusicFile(plain: $0) }
+            .sorted { $0.modifiedDate > $1.modifiedDate }
     }
 
     func replace(_ updated: MusicFile) {
@@ -401,16 +451,37 @@ final class LibraryModel: ObservableObject {
     }
 }
 
+struct PlaybackProgress: Equatable {
+    var currentTime = 0.0
+    var duration = 0.0
+    var volume = 1.0
+}
+
+@MainActor
+final class PlaybackProgressModel: ObservableObject {
+    @Published private(set) var value = PlaybackProgress()
+
+    func update(
+        currentTime: Double? = nil,
+        duration: Double? = nil,
+        volume: Double? = nil
+    ) {
+        var next = value
+        if let currentTime { next.currentTime = currentTime }
+        if let duration { next.duration = duration }
+        if let volume { next.volume = volume }
+        if next != value { value = next }
+    }
+}
+
 @MainActor
 final class AudioPlayerModel: ObservableObject {
     @Published private(set) var queue: [MusicFile] = []
     @Published private(set) var currentIndex: Int?
     @Published private(set) var isPlaying = false
-    @Published private(set) var currentTime = 0.0
-    @Published private(set) var duration = 0.0
-    @Published private(set) var volume = 1.0
     @Published private(set) var playbackError: String?
 
+    let progress = PlaybackProgressModel()
     private let player = AVPlayer()
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
@@ -422,7 +493,7 @@ final class AudioPlayerModel: ObservableObject {
     }
 
     init() {
-        player.volume = Float(volume)
+        player.volume = Float(progress.value.volume)
         timeObserver = player.addPeriodicTimeObserver(
             forInterval: CMTime(seconds: 0.5, preferredTimescale: 600),
             queue: .main
@@ -431,14 +502,14 @@ final class AudioPlayerModel: ObservableObject {
                 guard let self else { return }
                 if time.seconds.isFinite {
                     let nextTime = max(0, time.seconds)
-                    if abs(currentTime - nextTime) >= 0.05 {
-                        currentTime = nextTime
+                    if abs(progress.value.currentTime - nextTime) >= 0.05 {
+                        progress.update(currentTime: nextTime)
                     }
                 }
                 if let seconds = player.currentItem?.duration.seconds, seconds.isFinite {
                     let nextDuration = max(0, seconds)
-                    if abs(duration - nextDuration) >= 0.1 {
-                        duration = nextDuration
+                    if abs(progress.value.duration - nextDuration) >= 0.1 {
+                        progress.update(duration: nextDuration)
                     }
                 }
             }
@@ -455,7 +526,7 @@ final class AudioPlayerModel: ObservableObject {
                     startTrack(at: currentIndex + 1)
                 } else {
                     isPlaying = false
-                    currentTime = duration
+                    progress.update(currentTime: progress.value.duration)
                 }
             }
         }
@@ -495,14 +566,13 @@ final class AudioPlayerModel: ObservableObject {
         queue = []
         currentIndex = nil
         isPlaying = false
-        currentTime = 0
-        duration = 0
+        progress.update(currentTime: 0, duration: 0)
         playbackError = nil
     }
 
     func previous() {
         guard let currentIndex else { return }
-        if currentTime > 3 {
+        if progress.value.currentTime > 3 {
             seek(to: 0)
         } else if currentIndex > 0 {
             startTrack(at: currentIndex - 1)
@@ -517,20 +587,20 @@ final class AudioPlayerModel: ObservableObject {
     func seek(to seconds: Double) {
         guard seconds.isFinite else { return }
         player.seek(to: CMTime(seconds: max(0, seconds), preferredTimescale: 600))
-        currentTime = max(0, seconds)
+        progress.update(currentTime: max(0, seconds))
     }
 
     func setVolume(_ value: Double) {
         guard value.isFinite else { return }
-        volume = min(max(value, 0), 1)
-        player.volume = Float(volume)
+        let nextVolume = min(max(value, 0), 1)
+        progress.update(volume: nextVolume)
+        player.volume = Float(nextVolume)
     }
 
     private func startTrack(at index: Int) {
         guard queue.indices.contains(index) else { return }
         currentIndex = index
-        currentTime = 0
-        duration = 0
+        progress.update(currentTime: 0, duration: 0)
         playbackError = nil
         let item = AVPlayerItem(url: queue[index].url)
         itemStatusObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
@@ -549,6 +619,7 @@ final class AudioPlayerModel: ObservableObject {
 
 struct MiniPlayerView: View {
     @ObservedObject var player: AudioPlayerModel
+    @ObservedObject var progress: PlaybackProgressModel
     @State private var artwork: NSImage?
 
     var body: some View {
@@ -596,14 +667,14 @@ struct MiniPlayerView: View {
             Spacer(minLength: 4)
 
             HStack(spacing: 7) {
-                Image(systemName: player.volume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                Image(systemName: progress.value.volume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill")
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
 
                 Slider(
                     value: Binding(
-                        get: { player.volume },
+                        get: { progress.value.volume },
                         set: { player.setVolume($0) }
                     ),
                     in: 0...1
@@ -618,21 +689,21 @@ struct MiniPlayerView: View {
             VStack(spacing: 1) {
                 Slider(
                     value: Binding(
-                        get: { player.currentTime },
+                        get: { progress.value.currentTime },
                         set: { player.seek(to: $0) }
                     ),
-                    in: 0...max(player.duration, 1)
+                    in: 0...max(progress.value.duration, 1)
                 )
                 HStack {
-                    Text(Self.time(player.currentTime))
+                    Text(Self.time(progress.value.currentTime))
                     Spacer()
-                    Text(Self.time(player.duration))
+                    Text(Self.time(progress.value.duration))
                 }
                 .font(.system(size: 9, design: .monospaced))
                 .foregroundStyle(.tertiary)
             }
             .frame(maxWidth: 300)
-            .disabled(player.duration <= 0)
+            .disabled(progress.value.duration <= 0)
 
             Button { player.stop() } label: {
                 Image(systemName: "xmark")

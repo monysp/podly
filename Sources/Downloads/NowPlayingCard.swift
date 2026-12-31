@@ -88,16 +88,44 @@ struct NowPlayingProgressBar: View {
     }
 }
 
+final class DownloadProgressModel: ObservableObject {
+    @Published var value = 0.0
+}
+
 struct NowPlayingCard: View {
     let track: TrackInfo
-    let progress: Double
-    let stage: String
+    @ObservedObject var downloadProgress: DownloadProgressModel
     let status: DownloadStatus
     let position: Int
     let total: Int
+    let metadataLoaded: Bool
     var lookupFailed = false
 
     @State private var artwork: NSImage?
+
+    private var progressValue: Double {
+        guard total > 0 else { return 0 }
+        if status == .success || status == .duplicate { return 1 }
+        return min((Double(position - 1) + downloadProgress.value) / Double(total), 1)
+    }
+
+    private var stage: String {
+        switch status {
+        case .ready: return ""
+        case .success: return "Saved"
+        case .duplicate: return "Already in folder"
+        case .notFound: return "Not found"
+        case .failed: return "Failed"
+        case .downloading:
+            if !metadataLoaded { return "Finding song info…" }
+            if lookupFailed && downloadProgress.value < 0.85 {
+                return "No song info · trying anyway…"
+            }
+            if downloadProgress.value < 0.2 { return "Searching…" }
+            if downloadProgress.value < 0.85 { return "Downloading…" }
+            return "Converting…"
+        }
+    }
 
     private var barTint: Color {
         status == .downloading ? Color.primary.opacity(0.8) : status.tint
@@ -134,7 +162,7 @@ struct NowPlayingCard: View {
                     .font(.system(size: 15, weight: .medium))
                 }
 
-                NowPlayingProgressBar(progress: progress, tint: barTint)
+                NowPlayingProgressBar(progress: progressValue, tint: barTint)
 
                 HStack(spacing: 6) {
                     Text(LocalizedStringKey(stage))
@@ -145,7 +173,7 @@ struct NowPlayingCard: View {
                         Text("\(position) of \(total)")
                     }
 
-                    Text("\(Int(min(max(progress, 0), 1) * 100))%")
+                    Text("\(Int(min(max(progressValue, 0), 1) * 100))%")
                         .monospacedDigit()
                 }
                 .font(.system(size: 10, weight: .medium))

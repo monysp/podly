@@ -4,7 +4,9 @@ import Foundation
 
 struct StatisticsView: View {
     @Environment(\.podlyTheme) private var theme
-    @StateObject private var model = LibraryModel()
+    @EnvironmentObject private var model: LibraryModel
+    @State private var summary = StatisticsSummary(files: [])
+    @State private var summaryGeneration = 0
 
     @AppStorage("customOutputFolderPath")
     private var customOutputPath: String =
@@ -15,93 +17,17 @@ struct StatisticsView: View {
         URL(fileURLWithPath: customOutputPath)
     }
 
-    private var totalBytes: Int64 {
-        model.files.reduce(Int64(0)) { $0 + $1.fileSizeBytes }
-    }
-
-    private var totalDuration: Int {
-        model.files.reduce(0) { $0 + $1.duration }
-    }
-
-    private var uniqueArtists: Int {
-        Set(model.files.map(normalizedArtist).filter { !$0.isEmpty }).count
-    }
-
-    private var uniqueAlbums: Int {
-        Set(model.files.map(normalizedAlbum).filter { !$0.isEmpty }).count
-    }
-
-    private var uniqueGenres: Int {
-        Set(model.files.map(normalizedGenre).filter { !$0.isEmpty }).count
-    }
-
-    private var topArtists: [StatisticsItem] {
-        ranked(model.files.compactMap { file -> String? in
-            let value = file.artist.trimmingCharacters(in: .whitespacesAndNewlines)
-            return value.isEmpty ? nil : value
-        })
-    }
-
-    private var topAlbums: [StatisticsItem] {
-        ranked(model.files.compactMap { file -> String? in
-            let value = file.album.trimmingCharacters(in: .whitespacesAndNewlines)
-            return value.isEmpty ? nil : value
-        })
-    }
-
-    private var topGenres: [StatisticsItem] {
-        ranked(model.files.compactMap { file -> String? in
-            let value = file.genre.trimmingCharacters(in: .whitespacesAndNewlines)
-            return value.isEmpty ? nil : value
-        })
-    }
-
-    private var formatCounts: [StatisticsItem] {
-        ranked(model.files.map { $0.url.pathExtension.uppercased() }
-            .filter { !$0.isEmpty })
-    }
-
-    private var addedThisMonth: Int {
-        let calendar = Calendar.current
-        return model.files.filter {
-            calendar.isDate($0.addedDate, equalTo: Date(), toGranularity: .month)
-        }.count
-    }
-
-    private var averageDuration: Int {
-        let durations = model.files.map(\.duration).filter { $0 > 0 }
-        guard !durations.isEmpty else { return 0 }
-        return durations.reduce(0, +) / durations.count
-    }
-
-    private var averageFileSize: Int64 {
-        guard !model.files.isEmpty else { return 0 }
-        return totalBytes / Int64(model.files.count)
-    }
-
-    private var tracksWithLyrics: Int {
-        model.files.filter(\.hasLyrics).count
-    }
-
-    private var tracksMissingArtist: Int {
-        model.files.filter { $0.artist.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count
-    }
-
-    private var tracksMissingAlbum: Int {
-        model.files.filter { $0.album.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count
-    }
-
-    private var yearRange: String {
-        let years = model.files.compactMap { Int($0.year.trimmingCharacters(in: .whitespacesAndNewlines)) }
-        guard let minimum = years.min(), let maximum = years.max() else { return "—" }
-        return minimum == maximum ? "\(minimum)" : "\(minimum)–\(maximum)"
-    }
-
-    private var topYears: [StatisticsItem] {
-        ranked(model.files.compactMap { file -> String? in
-            let value = file.year.trimmingCharacters(in: .whitespacesAndNewlines)
-            return value.isEmpty ? nil : value
-        })
+    private func updateSummary() {
+        summaryGeneration &+= 1
+        let generation = summaryGeneration
+        let files = model.files
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = StatisticsSummary(files: files)
+            DispatchQueue.main.async {
+                guard generation == summaryGeneration else { return }
+                summary = result
+            }
+        }
     }
 
     var body: some View {
@@ -123,7 +49,7 @@ struct StatisticsView: View {
                             .controlSize(.small)
                     } else {
                         Button {
-                            model.reload(folder: folder)
+                            model.reload(folder: folder, force: true)
                         } label: {
                             Label("Refresh", systemImage: "arrow.clockwise")
                         }
@@ -131,32 +57,71 @@ struct StatisticsView: View {
                     }
                 }
 
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 4), spacing: 12) {
-                    metricCard("Tracks", "\(model.files.count)", "music.note")
-                    metricCard("Artists", "\(uniqueArtists)", "person.2")
-                    metricCard("Albums", "\(uniqueAlbums)", "square.stack")
-                    metricCard("Genres", "\(uniqueGenres)", "circle.grid.3x3")
-                    metricCard("Storage", formattedBytes(totalBytes), "externaldrive")
-                    metricCard("Duration", formattedDuration(totalDuration), "clock")
-                    metricCard("With Cover", "\(model.files.filter(\.hasCover).count)", "photo")
-                    metricCard("Added This Month", "\(addedThisMonth)", "calendar")
-                    metricCard("Average Track", formattedDuration(averageDuration), "timer")
-                    metricCard("Average File", formattedBytes(averageFileSize), "doc")
-                    metricCard("With Lyrics", "\(tracksWithLyrics)", "text.quote")
-                    metricCard("Missing Artist", "\(tracksMissingArtist)", "person.badge.minus")
-                    metricCard("Missing Album", "\(tracksMissingAlbum)", "rectangle.badge.minus")
-                    metricCard("Year Range", yearRange, "calendar.badge.clock")
+                statisticsSection(
+                    "Collection",
+                    subtitle: "A quick overview of your music library",
+                    symbol: "music.note.list"
+                ) {
+                    LazyVGrid(columns: metricColumns(4), spacing: 12) {
+                        metricCard("Tracks", "\(summary.trackCount)", "music.note")
+                        metricCard("Artists", "\(summary.artistCount)", "person.2")
+                        metricCard("Albums", "\(summary.albumCount)", "square.stack")
+                        metricCard("Genres", "\(summary.genreCount)", "circle.grid.3x3")
+                    }
                 }
 
-                HStack(alignment: .top, spacing: 12) {
-                    rankedCard("Top Artists", topArtists)
-                    rankedCard("Top Albums", topAlbums)
-                    rankedCard("Top Genres", topGenres)
+                statisticsSection(
+                    "Storage & Duration",
+                    subtitle: "Space used and average track details",
+                    symbol: "externaldrive"
+                ) {
+                    LazyVGrid(columns: metricColumns(4), spacing: 12) {
+                        metricCard("Storage", formattedBytes(summary.totalBytes), "externaldrive")
+                        metricCard("Duration", formattedDuration(summary.totalDuration), "clock")
+                        metricCard("Average Track", formattedDuration(summary.averageDuration), "timer")
+                        metricCard("Average File", formattedBytes(summary.averageFileSize), "doc")
+                    }
                 }
 
-                HStack(alignment: .top, spacing: 12) {
-                    rankedCard("File Formats", formatCounts)
-                    rankedCard("Release Years", topYears)
+                statisticsSection(
+                    "Metadata",
+                    subtitle: "Artwork, lyrics and tag completeness",
+                    symbol: "tag"
+                ) {
+                    LazyVGrid(columns: metricColumns(4), spacing: 12) {
+                        metricCard("With Cover", "\(summary.tracksWithCover)", "photo")
+                        metricCard("With Lyrics", "\(summary.tracksWithLyrics)", "text.quote")
+                        metricCard("Missing Artist", "\(summary.tracksMissingArtist)", "person.badge.minus")
+                        metricCard("Missing Album", "\(summary.tracksMissingAlbum)", "rectangle.badge.minus")
+                    }
+                }
+
+                statisticsSection(
+                    "Activity & Timeline",
+                    subtitle: "Recent additions, file types and release years",
+                    symbol: "calendar"
+                ) {
+                    LazyVGrid(columns: metricColumns(2), spacing: 12) {
+                        metricCard("Added This Month", "\(summary.addedThisMonth)", "calendar")
+                        metricCard("Year Range", summary.yearRange, "calendar.badge.clock")
+                    }
+
+                    HStack(alignment: .top, spacing: 12) {
+                        rankedCard("File Formats", summary.fileFormats)
+                        rankedCard("Release Years", summary.releaseYears)
+                    }
+                }
+
+                statisticsSection(
+                    "Most Common",
+                    subtitle: "Artists, albums and genres with the most tracks",
+                    symbol: "chart.bar"
+                ) {
+                    HStack(alignment: .top, spacing: 12) {
+                        rankedCard("Top Artists", summary.topArtists)
+                        rankedCard("Top Albums", summary.topAlbums)
+                        rankedCard("Top Genres", summary.topGenres)
+                    }
                 }
 
             }
@@ -166,9 +131,44 @@ struct StatisticsView: View {
         .background(theme.canvas)
         .onAppear {
             model.reload(folder: folder)
+            updateSummary()
         }
+        .onDisappear { summaryGeneration &+= 1 }
         .onChangeCompat(of: customOutputPath) { _ in
             model.reload(folder: folder)
+        }
+        .onChangeCompat(of: model.files) { _ in updateSummary() }
+    }
+
+    private func metricColumns(_ count: Int) -> [GridItem] {
+        Array(repeating: GridItem(.flexible(), spacing: 12), count: count)
+    }
+
+    private func statisticsSection<Content: View>(
+        _ title: String,
+        subtitle: String,
+        symbol: String,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                Image(systemName: symbol)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .frame(width: 30, height: 30)
+                    .background(Color.accentColor.opacity(0.1), in: RoundedRectangle(cornerRadius: 9))
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(LocalizedStringKey(title))
+                        .font(.system(size: 14, weight: .semibold))
+                    Text(LocalizedStringKey(subtitle))
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+
+            content()
         }
     }
 
@@ -183,7 +183,7 @@ struct StatisticsView: View {
                 .font(.system(size: 21, weight: .semibold))
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
-            Text(title)
+            Text(LocalizedStringKey(title))
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
         }
@@ -198,7 +198,7 @@ struct StatisticsView: View {
 
     private func rankedCard(_ title: String, _ items: [StatisticsItem]) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(title)
+            Text(LocalizedStringKey(title))
                 .font(.system(size: 13, weight: .semibold))
 
             if items.isEmpty {
@@ -243,22 +243,6 @@ struct StatisticsView: View {
         }
     }
 
-    private func ranked(_ values: [String]) -> [StatisticsItem] {
-        var counts: [String: Int] = [:]
-        for value in values {
-            let name = value.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !name.isEmpty else { continue }
-            counts[name, default: 0] += 1
-        }
-        return counts.map { StatisticsItem(name: $0.key, count: $0.value) }
-            .sorted {
-                if $0.count == $1.count {
-                    return $0.name.localizedStandardCompare($1.name) == .orderedAscending
-                }
-                return $0.count > $1.count
-            }
-    }
-
     private func formattedBytes(_ bytes: Int64) -> String {
         ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }
@@ -272,22 +256,128 @@ struct StatisticsView: View {
         }
         return "\(minutes)m"
     }
-
-    private func normalizedArtist(_ file: MusicFile) -> String {
-        file.artist.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private func normalizedAlbum(_ file: MusicFile) -> String {
-        file.album.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private func normalizedGenre(_ file: MusicFile) -> String {
-        file.genre.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
 }
 
 private struct StatisticsItem: Identifiable {
     let name: String
     let count: Int
     var id: String { name }
+}
+
+private struct StatisticsSummary {
+    let trackCount: Int
+    let artistCount: Int
+    let albumCount: Int
+    let genreCount: Int
+    let totalBytes: Int64
+    let totalDuration: Int
+    let tracksWithCover: Int
+    let addedThisMonth: Int
+    let averageDuration: Int
+    let averageFileSize: Int64
+    let tracksWithLyrics: Int
+    let tracksMissingArtist: Int
+    let tracksMissingAlbum: Int
+    let yearRange: String
+    let topArtists: [StatisticsItem]
+    let topAlbums: [StatisticsItem]
+    let topGenres: [StatisticsItem]
+    let fileFormats: [StatisticsItem]
+    let releaseYears: [StatisticsItem]
+
+    init(files: [MusicFile]) {
+        var artistCounts: [String: Int] = [:]
+        var albumCounts: [String: Int] = [:]
+        var genreCounts: [String: Int] = [:]
+        var formatCounts: [String: Int] = [:]
+        var yearCounts: [String: Int] = [:]
+        var totalBytes: Int64 = 0
+        var totalDuration = 0
+        var durationForAverage = 0
+        var durationCount = 0
+        var tracksWithCover = 0
+        var addedThisMonth = 0
+        var tracksWithLyrics = 0
+        var tracksMissingArtist = 0
+        var tracksMissingAlbum = 0
+        var minimumYear: Int?
+        var maximumYear: Int?
+        let calendar = Calendar.current
+        let now = Date()
+
+        for file in files {
+            totalBytes += file.fileSizeBytes
+            totalDuration += file.duration
+            if file.duration > 0 {
+                durationForAverage += file.duration
+                durationCount += 1
+            }
+            if file.hasCover { tracksWithCover += 1 }
+            if file.hasLyrics { tracksWithLyrics += 1 }
+            if calendar.isDate(file.addedDate, equalTo: now, toGranularity: .month) {
+                addedThisMonth += 1
+            }
+
+            let artist = file.artist.trimmingCharacters(in: .whitespacesAndNewlines)
+            let album = file.album.trimmingCharacters(in: .whitespacesAndNewlines)
+            let genre = file.genre.trimmingCharacters(in: .whitespacesAndNewlines)
+            if artist.isEmpty {
+                tracksMissingArtist += 1
+            } else {
+                artistCounts[artist, default: 0] += 1
+            }
+            if album.isEmpty {
+                tracksMissingAlbum += 1
+            } else {
+                albumCounts[album, default: 0] += 1
+            }
+            if !genre.isEmpty { genreCounts[genre, default: 0] += 1 }
+
+            let format = file.url.pathExtension.uppercased()
+            if !format.isEmpty { formatCounts[format, default: 0] += 1 }
+
+            let year = file.year.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !year.isEmpty {
+                yearCounts[year, default: 0] += 1
+                if let numericYear = Int(year) {
+                    minimumYear = min(minimumYear ?? numericYear, numericYear)
+                    maximumYear = max(maximumYear ?? numericYear, numericYear)
+                }
+            }
+        }
+
+        trackCount = files.count
+        artistCount = artistCounts.count
+        albumCount = albumCounts.count
+        genreCount = genreCounts.count
+        self.totalBytes = totalBytes
+        self.totalDuration = totalDuration
+        self.tracksWithCover = tracksWithCover
+        self.addedThisMonth = addedThisMonth
+        averageDuration = durationCount == 0 ? 0 : durationForAverage / durationCount
+        averageFileSize = files.isEmpty ? 0 : totalBytes / Int64(files.count)
+        self.tracksWithLyrics = tracksWithLyrics
+        self.tracksMissingArtist = tracksMissingArtist
+        self.tracksMissingAlbum = tracksMissingAlbum
+        if let minimumYear, let maximumYear {
+            yearRange = minimumYear == maximumYear ? "\(minimumYear)" : "\(minimumYear)–\(maximumYear)"
+        } else {
+            yearRange = "—"
+        }
+        topArtists = Self.ranked(artistCounts)
+        topAlbums = Self.ranked(albumCounts)
+        topGenres = Self.ranked(genreCounts)
+        fileFormats = Self.ranked(formatCounts)
+        releaseYears = Self.ranked(yearCounts)
+    }
+
+    private static func ranked(_ counts: [String: Int]) -> [StatisticsItem] {
+        counts.map { StatisticsItem(name: $0.key, count: $0.value) }
+            .sorted {
+                if $0.count == $1.count {
+                    return $0.name.localizedStandardCompare($1.name) == .orderedAscending
+                }
+                return $0.count > $1.count
+            }
+    }
 }

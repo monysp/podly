@@ -166,6 +166,16 @@
 "Only download content you have permission to access and save." = "접근하고 저장할 권한이 있는 콘텐츠만 다운로드하세요.";
 "Preview volume" = "미리듣기 음량";
 "Statistics" = "통계";
+"Collection" = "음악 보관함 개요";
+"A quick overview of your music library" = "음악 보관함의 간단한 요약";
+"Storage & Duration" = "저장 공간 및 재생 시간";
+"Space used and average track details" = "사용 공간과 평균 트랙 정보";
+"Metadata" = "메타데이터";
+"Artwork, lyrics and tag completeness" = "커버, 가사 및 태그 완성도";
+"Activity & Timeline" = "활동 및 연도";
+"Recent additions, file types and release years" = "최근 추가 항목, 파일 형식 및 발매 연도";
+"Most Common" = "많이 포함된 항목";
+"Artists, albums and genres with the most tracks" = "곡 수가 많은 아티스트, 앨범 및 장르";
 "Refresh" = "새로고침";
 "Tracks" = "트랙";
 "Artists" = "아티스트";

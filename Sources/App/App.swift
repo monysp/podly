@@ -199,6 +199,7 @@ enum AppPage: Hashable {
 struct ContentView: View {
     @State private var page: AppPage = .home
     @StateObject private var audioPlayer = AudioPlayerModel()
+    @StateObject private var libraryModel = LibraryModel()
 
     @AppStorage("appearance")
     private var themeRawValue = AppTheme.system.rawValue
@@ -217,25 +218,24 @@ struct ContentView: View {
                 ZStack {
                     HomeView()
                         .opacity(page == .home ? 1 : 0)
-                        .scaleEffect(page == .home ? 1 : 0.98)
                         .allowsHitTesting(page == .home)
                         .accessibilityHidden(page != .home)
 
                     if page == .library {
                         LibraryView()
-                            .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                            .transition(.opacity)
                     } else if page == .statistics {
                         StatisticsView()
-                            .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                            .transition(.opacity)
                     } else if page == .settings {
                         SettingsView()
-                            .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                            .transition(.opacity)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                 if audioPlayer.currentTrack != nil {
-                    MiniPlayerView(player: audioPlayer)
+                    MiniPlayerView(player: audioPlayer, progress: audioPlayer.progress)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
@@ -249,6 +249,7 @@ struct ContentView: View {
             Locale(identifier: AppLanguage(rawValue: languageRawValue)?.rawValue ?? AppLanguage.english.rawValue)
         )
         .environmentObject(audioPlayer)
+        .environmentObject(libraryModel)
         .animation(.easeInOut(duration: 0.2), value: page)
         .animation(.easeInOut(duration: 0.2), value: audioPlayer.currentTrack != nil)
     }

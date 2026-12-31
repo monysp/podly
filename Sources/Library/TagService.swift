@@ -185,7 +185,7 @@ def blank(path, kind):
     }
 
 
-def read(path, cover_dir=None):
+def read(path, cover_dir=None, mtime=None):
     from mutagen import File
 
     k = kind_of(path)
@@ -267,7 +267,7 @@ def read(path, cover_dir=None):
         d["hasCover"] = True
         if cover_dir:
             os.makedirs(cover_dir, exist_ok=True)
-            key = "%s-%d" % (path, int(os.path.getmtime(path)))
+            key = "%s-%d" % (path, int(mtime if mtime is not None else os.path.getmtime(path)))
             name = hashlib.md5(key.encode("utf-8")).hexdigest()
             name += ".png" if mime_of(pic) == "image/png" else ".jpg"
             out = os.path.join(cover_dir, name)
@@ -278,29 +278,43 @@ def read(path, cover_dir=None):
     return d
 
 
-def scan(folder, cover_dir=None):
+def scan(folder, cover_dir=None, cache=None):
     out = []
+    unchanged = []
     if not os.path.isdir(folder):
-        return out
-    for name in os.listdir(folder):
-        if name.startswith("."):
-            continue
-        p = os.path.join(folder, name)
-        if not os.path.isfile(p) or os.path.splitext(name)[1].lower() not in AUDIO_EXTS:
-            continue
-        try:
-            d = read(p, cover_dir)
-        except ImportError:
-            raise
-        except Exception:
-            d = blank(p, None)
-        d["lyrics"] = ""
-        stat = os.stat(p)
-        d["added"] = getattr(stat, "st_birthtime", stat.st_mtime)
-        d["mtime"] = stat.st_mtime
-        out.append(d)
+        return {"files": out, "unchanged": unchanged}
+    cache = cache or {}
+    with os.scandir(folder) as entries:
+        for entry in entries:
+            name = entry.name
+            if name.startswith(".") or os.path.splitext(name)[1].lower() not in AUDIO_EXTS:
+                continue
+            try:
+                if not entry.is_file():
+                    continue
+                stat = entry.stat()
+            except OSError:
+                continue
+
+            p = os.path.join(folder, name)
+            cached = cache.get(p)
+            if cached and cached.get("mtime") == stat.st_mtime and cached.get("size") == stat.st_size:
+                unchanged.append(p)
+                continue
+
+            try:
+                d = read(p, cover_dir, stat.st_mtime)
+            except ImportError:
+                raise
+            except Exception:
+                d = blank(p, None)
+            d["lyrics"] = ""
+            d["added"] = getattr(stat, "st_birthtime", stat.st_mtime)
+            d["mtime"] = stat.st_mtime
+            d["size"] = stat.st_size
+            out.append(d)
     out.sort(key=lambda x: -x["mtime"])
-    return out
+    return {"files": out, "unchanged": unchanged}
 
 
 def write(path, e):
@@ -445,7 +459,7 @@ def main():
         if action == "ping":
             res = {"ok": True}
         elif action == "scan":
-            res = {"files": scan(req["folder"], req.get("coverDir"))}
+            res = scan(req["folder"], req.get("coverDir"), req.get("cache"))
         elif action == "read":
             res = {"file": read(req["path"], req.get("coverDir"))}
         elif action == "write":

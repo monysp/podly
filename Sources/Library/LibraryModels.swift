@@ -24,6 +24,7 @@ struct MusicFile: Identifiable, Equatable {
     var bitrate: Int
     var fileSizeBytes: Int64
     var addedDate: Date
+    var modifiedDate: Date
     var editable: Bool
 
     var id: URL { url }
@@ -70,8 +71,9 @@ struct MusicFile: Identifiable, Equatable {
         hasLyrics = d["hasLyrics"] as? Bool ?? false
         duration = d["duration"] as? Int ?? 0
         bitrate = d["bitrate"] as? Int ?? 0
-        fileSizeBytes = Self.fileSize(of: url)
+        fileSizeBytes = (d["size"] as? NSNumber)?.int64Value ?? Self.fileSize(of: url)
         addedDate = Self.addedDate(of: url, timestamp: d["added"] as? Double)
+        modifiedDate = Self.modifiedDate(of: url, timestamp: d["mtime"] as? Double)
         editable = d["editable"] as? Bool ?? false
     }
 
@@ -92,8 +94,14 @@ struct MusicFile: Identifiable, Equatable {
         hasLyrics = false
         duration = 0
         bitrate = 0
-        fileSizeBytes = Self.fileSize(of: url)
-        addedDate = Self.addedDate(of: url, timestamp: nil)
+        let values = try? url.resourceValues(forKeys: [
+            .fileSizeKey,
+            .creationDateKey,
+            .contentModificationDateKey
+        ])
+        fileSizeBytes = Int64(values?.fileSize ?? 0)
+        addedDate = values?.creationDate ?? values?.contentModificationDate ?? .distantPast
+        modifiedDate = values?.contentModificationDate ?? .distantPast
         editable = false
     }
 
@@ -107,6 +115,14 @@ struct MusicFile: Identifiable, Equatable {
 
     private static func fileSize(of url: URL) -> Int64 {
         Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+    }
+
+    private static func modifiedDate(of url: URL, timestamp: Double?) -> Date {
+        if let timestamp, timestamp.isFinite {
+            return Date(timeIntervalSince1970: timestamp)
+        }
+        return (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
+            ?? .distantPast
     }
 }
 

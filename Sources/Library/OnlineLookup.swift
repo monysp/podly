@@ -186,11 +186,33 @@ enum OnlineLookup {
 }
 
 enum CoverTool {
+    private final class CachedThumbnail: NSObject {
+        let image: CGImage
+
+        init(_ image: CGImage) {
+            self.image = image
+        }
+    }
+
+    private static let thumbnailCache: NSCache<NSString, CachedThumbnail> = {
+        let cache = NSCache<NSString, CachedThumbnail>()
+        cache.countLimit = 96
+        cache.totalCostLimit = 8 * 1024 * 1024
+        return cache
+    }()
+
     static func thumbnailCGImage(at url: URL, maxPixelSize: Int) -> CGImage? {
-        guard maxPixelSize > 0,
-              let source = CGImageSourceCreateWithURL(url as CFURL, nil)
+        guard maxPixelSize > 0 else { return nil }
+        let key = "\(url.path)|\(maxPixelSize)" as NSString
+        if let cached = thumbnailCache.object(forKey: key) {
+            return cached.image
+        }
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let image = thumbnail(from: source, maxPixelSize: maxPixelSize)
         else { return nil }
-        return thumbnail(from: source, maxPixelSize: maxPixelSize)
+        let cost = image.bytesPerRow * image.height
+        thumbnailCache.setObject(CachedThumbnail(image), forKey: key, cost: cost)
+        return image
     }
 
     static func thumbnail(data: Data, maxPixelSize: Int) -> NSImage? {

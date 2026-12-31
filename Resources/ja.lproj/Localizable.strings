@@ -166,6 +166,16 @@
 "Only download content you have permission to access and save." = "アクセスして保存する許可のあるコンテンツのみをダウンロードしてください。";
 "Preview volume" = "プレビュー音量";
 "Statistics" = "統計";
+"Collection" = "ライブラリ概要";
+"A quick overview of your music library" = "音楽ライブラリの概要";
+"Storage & Duration" = "ストレージと再生時間";
+"Space used and average track details" = "使用容量と平均トラック情報";
+"Metadata" = "メタデータ";
+"Artwork, lyrics and tag completeness" = "アートワーク、歌詞、タグの入力状況";
+"Activity & Timeline" = "追加履歴とリリース年";
+"Recent additions, file types and release years" = "最近追加した曲、ファイル形式、リリース年";
+"Most Common" = "よく登録されている項目";
+"Artists, albums and genres with the most tracks" = "曲数の多いアーティスト、アルバム、ジャンル";
 "Refresh" = "更新";
 "Tracks" = "トラック";
 "Artists" = "アーティスト";

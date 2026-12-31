@@ -145,7 +145,7 @@ struct LibraryRow: View {
 
 struct LibraryView: View {
     @Environment(\.podlyTheme) private var theme
-    @StateObject private var model = LibraryModel()
+    @EnvironmentObject private var model: LibraryModel
     @EnvironmentObject private var player: AudioPlayerModel
 
     @AppStorage("customOutputFolderPath")
@@ -154,6 +154,11 @@ struct LibraryView: View {
             .appendingPathComponent("Desktop/songs").path
 
     @State private var search = ""
+    @State private var filteredFiles: [MusicFile] = []
+    @State private var totalStorageUsed = ""
+    @State private var isFiltering = false
+    @State private var filterGeneration = 0
+    @State private var summaryGeneration = 0
     @State private var editing: MusicFile?
     @State private var pendingTrash: MusicFile?
     @AppStorage("librarySortOrder")
@@ -167,18 +172,38 @@ struct LibraryView: View {
         LibrarySortOrder(rawValue: sortOrderRawValue) ?? .dateAdded
     }
 
-    private var filtered: [MusicFile] {
-        let q = search.trimmingCharacters(in: .whitespaces).lowercased()
+    private func updateFilteredFiles(from files: [MusicFile]? = nil) {
+        filterGeneration &+= 1
+        let generation = filterGeneration
+        let files = files ?? model.files
+        let query = search.trimmingCharacters(in: .whitespaces).lowercased()
+        let order = sortOrder
+        isFiltering = true
 
-        let matches = model.files.filter { file in
-            guard !q.isEmpty else { return true }
-            return [file.title, file.artist, file.album, file.fileName]
-                .joined(separator: " ")
-                .lowercased()
-                .contains(q)
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Self.filteredAndSorted(files, query: query, order: order)
+            DispatchQueue.main.async {
+                guard generation == filterGeneration else { return }
+                filteredFiles = result
+                isFiltering = false
+            }
+        }
+    }
+
+    private static func filteredAndSorted(
+        _ files: [MusicFile],
+        query: String,
+        order: LibrarySortOrder
+    ) -> [MusicFile] {
+        let matches = files.filter { file in
+            query.isEmpty ||
+                [file.title, file.artist, file.album, file.fileName]
+                    .joined(separator: " ")
+                    .lowercased()
+                    .contains(query)
         }
 
-        switch sortOrder {
+        switch order {
         case .title:
             return matches.sorted {
                 let result = $0.displayTitle.localizedStandardCompare($1.displayTitle)
@@ -197,11 +222,6 @@ struct LibraryView: View {
         }
     }
 
-    private var totalStorageUsed: String {
-        let bytes = model.files.reduce(Int64(0)) { $0 + $1.fileSizeBytes }
-        return ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
-    }
-
     var body: some View {
         VStack(spacing: 0) {
             topBar
@@ -216,8 +236,18 @@ struct LibraryView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(theme.canvas)
         .overlay(alignment: .bottom) { toastView }
-        .onAppear { model.reload(folder: folder) }
+        .onAppear {
+            model.reload(folder: folder)
+            updateLibrarySummaries()
+        }
+        .onDisappear {
+            filterGeneration &+= 1
+            summaryGeneration &+= 1
+        }
         .onChangeCompat(of: customOutputPath) { _ in model.reload(folder: folder) }
+        .onChangeCompat(of: model.files) { _ in updateLibrarySummaries() }
+        .onChangeCompat(of: search) { _ in updateFilteredFiles() }
+        .onChangeCompat(of: sortOrderRawValue) { _ in updateFilteredFiles() }
         .sheet(item: $editing) { file in
             TrackEditorView(file: file, model: model)
         }
@@ -238,6 +268,22 @@ struct LibraryView: View {
     }
 
     // MARK: Pieces
+
+    private func updateLibrarySummaries() {
+        let files = model.files
+        updateFilteredFiles(from: files)
+
+        summaryGeneration &+= 1
+        let generation = summaryGeneration
+        DispatchQueue.global(qos: .utility).async {
+            let bytes = files.reduce(Int64(0)) { $0 + $1.fileSizeBytes }
+            let storageUsed = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+            DispatchQueue.main.async {
+                guard generation == summaryGeneration else { return }
+                totalStorageUsed = storageUsed
+            }
+        }
+    }
 
     private var topBar: some View {
         HStack(spacing: 12) {
@@ -311,7 +357,7 @@ struct LibraryView: View {
                     .frame(height: 30)
 
                     Button {
-                        model.reload(folder: folder)
+                        model.reload(folder: folder, force: true)
                     } label: {
                         if model.isLoading {
                             ProgressView()
@@ -382,7 +428,7 @@ struct LibraryView: View {
             .controlSize(.small)
 
             Button("Recheck") {
-                model.reload(folder: folder)
+                model.reload(folder: folder, force: true)
             }
             .controlSize(.small)
         }
@@ -397,20 +443,23 @@ struct LibraryView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if model.files.isEmpty {
             emptyState
-        } else if filtered.isEmpty {
+        } else if isFiltering {
+            ProgressView()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if filteredFiles.isEmpty {
             Text(emptyFilterMessage)
                 .font(.system(size: 13))
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            List(filtered) { file in
+            List(filteredFiles) { file in
                 LibraryRow(
                     file: file,
                     lyricsNotFound: model.lyricsNotFoundPaths.contains(file.url.path),
                     isBusy: model.busy.contains(file.url),
                     isCurrentTrack: player.currentTrack?.url == file.url,
                     isPlaying: player.isPlaying,
-                    onPlay: { player.play(file, from: filtered) }
+                    onPlay: { player.play(file, from: filteredFiles) }
                 ) {
                     editing = file
                 }

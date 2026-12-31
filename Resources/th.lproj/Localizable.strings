@@ -166,6 +166,16 @@
 "Only download content you have permission to access and save." = "ดาวน์โหลดเฉพาะเนื้อหาที่คุณมีสิทธิ์เข้าถึงและบันทึกเท่านั้น";
 "Preview volume" = "ระดับเสียงพรีวิว";
 "Statistics" = "สถิติ";
+"Collection" = "คลังเพลง";
+"A quick overview of your music library" = "ภาพรวมเพลงในคลังของคุณ";
+"Storage & Duration" = "พื้นที่และระยะเวลา";
+"Space used and average track details" = "พื้นที่จัดเก็บและความยาวเฉลี่ยของเพลง";
+"Metadata" = "ข้อมูลเพลง";
+"Artwork, lyrics and tag completeness" = "ภาพปก เนื้อเพลง และความครบถ้วนของแท็ก";
+"Activity & Timeline" = "กิจกรรมและช่วงเวลา";
+"Recent additions, file types and release years" = "เพลงที่เพิ่มล่าสุด รูปแบบไฟล์ และปีที่วางจำหน่าย";
+"Most Common" = "รายการที่พบบ่อย";
+"Artists, albums and genres with the most tracks" = "ศิลปิน อัลบั้ม และแนวเพลงที่มีจำนวนเพลงมากที่สุด";
 "Refresh" = "รีเฟรช";
 "Tracks" = "เพลง";
 "Artists" = "ศิลปิน";

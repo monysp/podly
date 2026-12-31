@@ -9,6 +9,9 @@ private final class DownloadOutputStats {
     private(set) var skipped = 0
     private(set) var lookupErrors = 0
     private(set) var noResults = 0
+    private(set) var indicatesDuplicate = false
+    private(set) var indicatesExistingFile = false
+    private(set) var indicatesNotFound = false
     private var tail = ""
 
     func reset() {
@@ -16,6 +19,9 @@ private final class DownloadOutputStats {
         skipped = 0
         lookupErrors = 0
         noResults = 0
+        indicatesDuplicate = false
+        indicatesExistingFile = false
+        indicatesNotFound = false
         tail = ""
     }
 
@@ -28,7 +34,20 @@ private final class DownloadOutputStats {
         skipped += count("skipping", in: combined, after: boundary)
         lookupErrors += count("lookuperror", in: combined, after: boundary)
         noResults += count("no results found", in: combined, after: boundary)
-        tail = String(combined.suffix(15))
+        indicatesExistingFile = indicatesExistingFile ||
+            count("already exists", in: combined, after: boundary) > 0 ||
+            count("file exists", in: combined, after: boundary) > 0 ||
+            count("already downloaded", in: combined, after: boundary) > 0
+        indicatesDuplicate = indicatesDuplicate ||
+            indicatesExistingFile ||
+            count("skipping", in: combined, after: boundary) > 0
+        indicatesNotFound = indicatesNotFound ||
+            count("no results", in: combined, after: boundary) > 0 ||
+            count("could not find", in: combined, after: boundary) > 0 ||
+            count("no song", in: combined, after: boundary) > 0 ||
+            count("song not found", in: combined, after: boundary) > 0 ||
+            count("no matches", in: combined, after: boundary) > 0
+        tail = String(combined.suffix(24))
     }
 
     private func count(_ marker: String, in text: String, after boundary: String.Index) -> Int {
@@ -44,9 +63,16 @@ private final class DownloadOutputStats {
     }
 }
 
+private final class DownloadLogBuffer {
+    var text = ""
+    var flushScheduled = false
+}
+
 // MARK: - Home
 
 struct HomeView: View {
+    private static let maximumLogCharacters = 120_000
+
     @Environment(\.podlyTheme) private var theme
     @State private var query = ""
     @State private var log = "Ready"
@@ -57,9 +83,10 @@ struct HomeView: View {
     @State private var downloadStatus: DownloadStatus = .ready
     @State private var tracks: [TrackInfo] = []
     @State private var completedTracks = 0
-    @State private var withinTrack = 0.0
+    @State private var downloadProgress = DownloadProgressModel()
     @State private var metadataLoaded = false
     @State private var outputStats = DownloadOutputStats()
+    @State private var pendingLog = DownloadLogBuffer()
     @State private var recentFiles: [RecentFile] = []
     @State private var lookupFailed = false
     @State private var missedCount = 0
@@ -86,6 +113,27 @@ struct HomeView: View {
 
     private var primaryDownloadSource: DownloadSource {
         DownloadSource(rawValue: primaryDownloadSourceRawValue) ?? .spotDL
+    }
+
+    private func appendLog(_ text: String) {
+        log.append(contentsOf: text)
+        if log.count > Self.maximumLogCharacters {
+            log = String(log.suffix(Self.maximumLogCharacters))
+        }
+    }
+
+    private func replaceLog(with text: String) {
+        flushPendingLog()
+        log = text.count > Self.maximumLogCharacters
+            ? String(text.suffix(Self.maximumLogCharacters))
+            : text
+    }
+
+    private func flushPendingLog() {
+        let text = pendingLog.text
+        pendingLog.text = ""
+        pendingLog.flushScheduled = false
+        if !text.isEmpty { appendLog(text) }
     }
 
     private var outputFolder: URL {
@@ -228,7 +276,7 @@ struct HomeView: View {
                 }
             startNextQueuedDownload()
         } catch {
-            log += "\nCould not restore the saved download queue: \(error.localizedDescription)\n"
+            appendLog("\nCould not restore the saved download queue: \(error.localizedDescription)\n")
             downloadQueueData = Data()
         }
     }
@@ -237,7 +285,7 @@ struct HomeView: View {
         do {
             downloadQueueData = try JSONEncoder().encode(queue)
         } catch {
-            log += "\nCould not save the download queue: \(error.localizedDescription)\n"
+            appendLog("\nCould not save the download queue: \(error.localizedDescription)\n")
         }
     }
 
@@ -483,11 +531,11 @@ struct HomeView: View {
                 if let track = currentTrack {
                     NowPlayingCard(
                         track: track,
-                        progress: overallProgress,
-                        stage: stageText,
+                        downloadProgress: downloadProgress,
                         status: downloadStatus,
                         position: min(completedTracks + 1, tracks.count),
                         total: tracks.count,
+                        metadataLoaded: metadataLoaded,
                         lookupFailed: lookupFailed
                     )
                     .transition(
@@ -648,21 +696,24 @@ struct HomeView: View {
                 includingPropertiesForKeys: keys,
                 options: [.skipsHiddenFiles]
             )) ?? []
+            let keySet = Set(keys)
+            var recent: [RecentFile] = []
 
-            let recent = urls
-                .filter { audio.contains($0.pathExtension.lowercased()) }
-                .compactMap { url -> RecentFile? in
-                    guard let date = try? url.resourceValues(forKeys: Set(keys))
-                        .contentModificationDate
-                    else { return nil }
-                    return RecentFile(url: url, date: date)
+            for url in urls where audio.contains(url.pathExtension.lowercased()) {
+                guard let date = try? url.resourceValues(forKeys: keySet)
+                    .contentModificationDate
+                else { continue }
+                let file = RecentFile(url: url, date: date)
+                let index = recent.firstIndex { $0.date < date } ?? recent.endIndex
+                recent.insert(file, at: index)
+                if recent.count > 3 {
+                    recent.removeLast()
                 }
-                .sorted { $0.date > $1.date }
-                .prefix(3)
+            }
 
             DispatchQueue.main.async {
                 withAnimation(.easeInOut(duration: 0.2)) {
-                    recentFiles = Array(recent)
+                    recentFiles = recent
                 }
             }
         }
@@ -756,7 +807,7 @@ struct HomeView: View {
             }
 
             createOutputFolderIfNeeded()
-            log = "Output folder changed to:\n\(url.path)\n\n" + log
+            replaceLog(with: "Output folder changed to:\n\(url.path)\n\n" + log)
         }
     }
 
@@ -774,38 +825,24 @@ struct HomeView: View {
         return tracks[min(completedTracks, tracks.count - 1)]
     }
 
-    private var overallProgress: Double {
-        guard !tracks.isEmpty else { return 0 }
-        if downloadStatus == .success || downloadStatus == .duplicate { return 1 }
-        let done = Double(completedTracks) + withinTrack
-        return min(done / Double(tracks.count), 1)
-    }
-
-    private var stageText: String {
-        switch downloadStatus {
-        case .ready: return ""
-        case .success: return "Saved"
-        case .duplicate: return "Already in folder"
-        case .notFound: return "Not found"
-        case .failed: return "Failed"
-        case .downloading:
-            if !metadataLoaded { return "Finding song info…" }
-            if lookupFailed && withinTrack < 0.85 { return "No song info · trying anyway…" }
-            if withinTrack < 0.2 { return "Searching…" }
-            if withinTrack < 0.85 { return "Downloading…" }
-            return "Converting…"
-        }
-    }
-
     private func tick() {
         guard isDownloading, completedTracks < tracks.count else { return }
         let cap = metadataLoaded ? 0.93 : 0.08
-        withinTrack += (cap - withinTrack) * 0.035
+        downloadProgress.value += (cap - downloadProgress.value) * 0.035
     }
 
     private func handleOutput(_ text: String) {
-        log += text
         outputStats.append(text)
+        pendingLog.text.append(contentsOf: text)
+        if pendingLog.text.count > Self.maximumLogCharacters {
+            pendingLog.text = String(pendingLog.text.suffix(Self.maximumLogCharacters))
+        }
+        if !pendingLog.flushScheduled {
+            pendingLog.flushScheduled = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                flushPendingLog()
+            }
+        }
 
         updateCompletedTrackCount()
     }
@@ -815,7 +852,7 @@ struct HomeView: View {
         if finished > completedTracks {
             withAnimation(.easeInOut(duration: 0.3)) {
                 completedTracks = finished
-                withinTrack = 0
+                downloadProgress.value = 0
             }
         }
     }
@@ -858,7 +895,7 @@ struct HomeView: View {
 
         outputStats.reset()
         completedTracks = 0
-        withinTrack = 0
+        downloadProgress.value = 0
         metadataLoaded = false
         lookupFailed = false
         missedCount = 0
@@ -869,10 +906,11 @@ struct HomeView: View {
             downloadStatus = .downloading
         }
 
-        log =
-            "Starting download with \(activeDownloadSource.title)…\n" +
-            "Input: \(input)\n" +
-            "Destination: \(outputFolder.path)\n\n"
+        replaceLog(
+            with: "Starting download with \(activeDownloadSource.title)…\n" +
+                "Input: \(input)\n" +
+                "Destination: \(outputFolder.path)\n\n"
+        )
 
         if youtubeURL != nil || soundCloudURL != nil || activeDownloadSource == .ytDlp {
             runBackupDownload(
@@ -942,11 +980,12 @@ struct HomeView: View {
     }
 
     private func finishCancelledDownload() {
-        log += "\n\nDownload cancelled."
+        flushPendingLog()
+        appendLog("\n\nDownload cancelled.")
         withAnimation(.easeInOut(duration: 0.2)) {
             tracks = []
             completedTracks = 0
-            withinTrack = 0
+            downloadProgress.value = 0
             downloadStatus = .ready
             isDownloading = false
         }
@@ -956,7 +995,7 @@ struct HomeView: View {
     private func startSpotDL(input: String, fallbackToYtDlp: Bool) {
         outputStats.reset()
         completedTracks = 0
-        withinTrack = 0
+        downloadProgress.value = 0
         metadataLoaded = false
         lookupFailed = false
 
@@ -965,7 +1004,7 @@ struct HomeView: View {
             isDownloading = true
             downloadStatus = .downloading
         }
-        log += "\nStarting spotDL…\n"
+        appendLog("\nStarting spotDL…\n")
         let control = downloadControl
 
         DispatchQueue.global(qos: .userInitiated).async {
@@ -977,7 +1016,7 @@ struct HomeView: View {
                     }
 
                     if fallbackToYtDlp {
-                        log += "\nCould not find spotdl. Trying yt-dlp instead…\n"
+                        appendLog("\nCould not find spotdl. Trying yt-dlp instead…\n")
                         runBackupDownload(
                             input: input,
                             metadataQuery: input,
@@ -986,7 +1025,7 @@ struct HomeView: View {
                         return
                     }
 
-                    log += """
+                    appendLog("""
 
                     Could not find spotdl.
 
@@ -994,7 +1033,7 @@ struct HomeView: View {
                     python3 -m pip install spotdl
 
                     Make sure spotdl is available in your PATH.
-                    """
+                    """)
 
                     withAnimation(.easeInOut(duration: 0.2)) {
                         isDownloading = false
@@ -1023,13 +1062,13 @@ struct HomeView: View {
                         tracks = metadata.tracks
                     }
                     updateCompletedTrackCount()
-                    log += "Found \(metadata.tracks.count) track(s).\n\n"
+                    appendLog("Found \(metadata.tracks.count) track(s).\n\n")
                 } else {
                     withAnimation(.spring(response: 0.45, dampingFraction: 0.85)) {
                         lookupFailed = true
                         tracks = [TrackInfo.unknown(for: input)]
                     }
-                    log += "No song info found for this search. Trying to download anyway…\n\n"
+                    appendLog("No song info found for this search. Trying to download anyway…\n\n")
                 }
 
                 metadataLoaded = true
@@ -1066,7 +1105,7 @@ struct HomeView: View {
     ) {
         outputStats.reset()
         completedTracks = 0
-        withinTrack = 0
+        downloadProgress.value = 0
         metadataLoaded = false
         lookupFailed = false
         missedCount = 0
@@ -1075,7 +1114,7 @@ struct HomeView: View {
             isDownloading = true
             downloadStatus = .downloading
         }
-        log += "\nStarting yt-dlp…\n"
+        appendLog("\nStarting yt-dlp…\n")
         let control = downloadControl
 
         Task {
@@ -1093,7 +1132,7 @@ struct HomeView: View {
                     metadataLoaded = true
                 }
                 updateCompletedTrackCount()
-                log += "Found complete track metadata and cover art.\n"
+                appendLog("Found complete track metadata and cover art.\n")
 
                 let destinationFolder = outputFolder
                 let searchQuery = "\(metadata.artist) - \(metadata.title)"
@@ -1113,13 +1152,13 @@ struct HomeView: View {
                     finishCancelledDownload()
                     return
                 }
-                log += output
-                log += "\nBackup download saved to: \(savedURL.path)\n"
+                appendLog(output)
+                appendLog("\nBackup download saved to: \(savedURL.path)\n")
                 downloadCount += 1
                 if query == activeQueueInput { query = "" }
                 withAnimation(.easeInOut(duration: 0.3)) {
                     completedTracks = tracks.count
-                    withinTrack = 0
+                    downloadProgress.value = 0
                     isDownloading = false
                     downloadStatus = .success
                 }
@@ -1133,10 +1172,10 @@ struct HomeView: View {
 
                     if let backupError = error as? BackupDownloadService.BackupError,
                        case .alreadyDownloaded(let existingURL) = backupError {
-                        log += "\nAlready in Library: \(existingURL.path)\n"
+                        appendLog("\nAlready in Library: \(existingURL.path)\n")
                         withAnimation(.easeInOut(duration: 0.2)) {
                             completedTracks = tracks.count
-                            withinTrack = 0
+                            downloadProgress.value = 0
                             isDownloading = false
                             downloadStatus = .duplicate
                         }
@@ -1145,9 +1184,9 @@ struct HomeView: View {
                         return
                     }
 
-                log += "\nBackup download failed: \(error.localizedDescription)\n"
+                appendLog("\nBackup download failed: \(error.localizedDescription)\n")
                 if fallbackToSpotDL {
-                    log += "Trying spotDL instead…\n"
+                    appendLog("Trying spotDL instead…\n")
                     startSpotDL(input: input, fallbackToYtDlp: false)
                     return
                 }
@@ -1187,7 +1226,7 @@ struct HomeView: View {
             withAnimation(.spring(response: 0.45, dampingFraction: 0.85)) {
                 tracks = []
                 completedTracks = 0
-                withinTrack = 0
+                downloadProgress.value = 0
                 metadataLoaded = false
                 lookupFailed = false
                 missedCount = 0
@@ -1264,9 +1303,10 @@ struct HomeView: View {
             }
 
             DispatchQueue.main.async {
-                log +=
+                appendLog(
                     "\nFailed to start spotDL: " +
                     "\(error.localizedDescription)"
+                )
 
                 withAnimation(.easeInOut(duration: 0.2)) {
                     isDownloading = false
@@ -1288,48 +1328,37 @@ struct HomeView: View {
             return
         }
 
-        let output = log.lowercased()
+        flushPendingLog()
         let downloaded = outputStats.downloaded
         let skipped = outputStats.skipped
         let missed = max(outputStats.lookupErrors, outputStats.noResults)
         missedCount = missed
 
-        let hasLookupError = output.contains("lookuperror") ||
-                             output.contains("no results found")
+        let hasLookupError = outputStats.lookupErrors > 0 || outputStats.noResults > 0
 
         let detectedStatus: DownloadStatus
 
         if (status == 0 && missed > 0 && downloaded == 0 && skipped == 0) || (hasLookupError && downloaded == 0 && skipped == 0) {
             detectedStatus = .notFound
-            log += "\n\nSong not found. Try another title, artist, or Spotify URL."
+            appendLog("\n\nSong not found. Try another title, artist, or music URL.")
         } else if status == 0 {
-            if output.contains("already exists") ||
-                output.contains("file exists") ||
-                output.contains("skipping") ||
-                output.contains("already downloaded") {
+            if outputStats.indicatesDuplicate {
                 detectedStatus = .duplicate
-                log += "\n\nAlready downloaded. The existing file was kept."
+                appendLog("\n\nAlready downloaded. The existing file was kept.")
             } else {
                 detectedStatus = .success
-                log += "\n\nFinished successfully."
+                appendLog("\n\nFinished successfully.")
                 downloadCount += max(downloaded, 1)
             }
-        } else if hasLookupError ||
-                  output.contains("no results") ||
-                  output.contains("could not find") ||
-                  output.contains("no song") ||
-                  output.contains("song not found") ||
-                  output.contains("no matches") {
+        } else if hasLookupError || outputStats.indicatesNotFound {
             detectedStatus = .notFound
-            log += "\n\nSong not found. Try another title, artist, or Spotify URL."
-        } else if output.contains("already exists") ||
-                  output.contains("file exists") ||
-                  output.contains("already downloaded") {
+            appendLog("\n\nSong not found. Try another title, artist, or music URL.")
+        } else if outputStats.indicatesExistingFile {
             detectedStatus = .duplicate
-            log += "\n\nAlready downloaded. The existing file was kept."
+            appendLog("\n\nAlready downloaded. The existing file was kept.")
         } else {
             detectedStatus = .failed
-            log += "\n\nspotDL exited with code \(status)."
+            appendLog("\n\nspotDL exited with code \(status).")
         }
 
         var startedFallback = false
@@ -1344,7 +1373,7 @@ struct HomeView: View {
                 } else {
                     metadataQuery = input
                 }
-                log += "Trying yt-dlp as the backup source…\n"
+                appendLog("Trying yt-dlp as the backup source…\n")
                 runBackupDownload(
                     input: input,
                     metadataQuery: metadataQuery,
@@ -1358,7 +1387,7 @@ struct HomeView: View {
 
             if detectedStatus == .success || detectedStatus == .duplicate {
                 completedTracks = tracks.count
-                withinTrack = 0
+                downloadProgress.value = 0
             }
 
             if detectedStatus == .success, query == activeQueueInput {
