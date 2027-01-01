@@ -284,6 +284,7 @@ def scan(folder, cover_dir=None, cache=None):
     if not os.path.isdir(folder):
         return {"files": out, "unchanged": unchanged}
     cache = cache or {}
+    mutagen_checked = False
     with os.scandir(folder) as entries:
         for entry in entries:
             name = entry.name
@@ -295,6 +296,13 @@ def scan(folder, cover_dir=None, cache=None):
                 stat = entry.stat()
             except OSError:
                 continue
+
+            if not mutagen_checked:
+                try:
+                    from mutagen import File
+                except ImportError:
+                    raise
+                mutagen_checked = True
 
             p = os.path.join(folder, name)
             cached = cache.get(p)

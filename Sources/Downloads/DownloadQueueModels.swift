@@ -65,6 +65,61 @@ struct DownloadQueueItem: Identifiable, Codable, Equatable {
     }
 }
 
+struct DownloadQueueSummary {
+    let queuedCount: Int
+    let activeCount: Int
+    let completedCount: Int
+    let failedCount: Int
+    let hasFinishedItems: Bool
+    private let queuedPositions: [UUID: Int]
+    private let queuedQueueIndexes: [Int]
+
+    init(_ queue: [DownloadQueueItem]) {
+        var queuedQueueIndexes: [Int] = []
+        var queuedPositions: [UUID: Int] = [:]
+        var activeCount = 0
+        var completedCount = 0
+        var failedCount = 0
+        var hasFinishedItems = false
+
+        for (index, item) in queue.enumerated() {
+            switch item.status {
+            case .queued:
+                activeCount += 1
+                queuedPositions[item.id] = queuedQueueIndexes.count
+                queuedQueueIndexes.append(index)
+            case .downloading:
+                activeCount += 1
+            case .completed:
+                completedCount += 1
+                hasFinishedItems = true
+            case .failed:
+                failedCount += 1
+                hasFinishedItems = true
+            case .cancelled:
+                hasFinishedItems = true
+            }
+        }
+
+        self.queuedQueueIndexes = queuedQueueIndexes
+        self.queuedPositions = queuedPositions
+        self.queuedCount = queuedQueueIndexes.count
+        self.activeCount = activeCount
+        self.completedCount = completedCount
+        self.failedCount = failedCount
+        self.hasFinishedItems = hasFinishedItems
+    }
+
+    func queuedPosition(for id: UUID) -> Int? {
+        queuedPositions[id]
+    }
+
+    func queueIndex(atQueuedPosition position: Int) -> Int? {
+        guard queuedQueueIndexes.indices.contains(position) else { return nil }
+        return queuedQueueIndexes[position]
+    }
+}
+
 final class DownloadJobControl: @unchecked Sendable {
     private let lock = NSLock()
     private var process: Process?

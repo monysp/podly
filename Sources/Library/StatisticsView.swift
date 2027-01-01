@@ -62,7 +62,7 @@ struct StatisticsView: View {
                     subtitle: "A quick overview of your music library",
                     symbol: "music.note.list"
                 ) {
-                    LazyVGrid(columns: metricColumns(4), spacing: 12) {
+                    LazyVGrid(columns: adaptiveColumns(minimumWidth: 140), spacing: 12) {
                         metricCard("Tracks", "\(summary.trackCount)", "music.note")
                         metricCard("Artists", "\(summary.artistCount)", "person.2")
                         metricCard("Albums", "\(summary.albumCount)", "square.stack")
@@ -75,7 +75,7 @@ struct StatisticsView: View {
                     subtitle: "Space used and average track details",
                     symbol: "externaldrive"
                 ) {
-                    LazyVGrid(columns: metricColumns(4), spacing: 12) {
+                    LazyVGrid(columns: adaptiveColumns(minimumWidth: 140), spacing: 12) {
                         metricCard("Storage", formattedBytes(summary.totalBytes), "externaldrive")
                         metricCard("Duration", formattedDuration(summary.totalDuration), "clock")
                         metricCard("Average Track", formattedDuration(summary.averageDuration), "timer")
@@ -88,7 +88,7 @@ struct StatisticsView: View {
                     subtitle: "Artwork, lyrics and tag completeness",
                     symbol: "tag"
                 ) {
-                    LazyVGrid(columns: metricColumns(4), spacing: 12) {
+                    LazyVGrid(columns: adaptiveColumns(minimumWidth: 140), spacing: 12) {
                         metricCard("With Cover", "\(summary.tracksWithCover)", "photo")
                         metricCard("With Lyrics", "\(summary.tracksWithLyrics)", "text.quote")
                         metricCard("Missing Artist", "\(summary.tracksMissingArtist)", "person.badge.minus")
@@ -101,12 +101,12 @@ struct StatisticsView: View {
                     subtitle: "Recent additions, file types and release years",
                     symbol: "calendar"
                 ) {
-                    LazyVGrid(columns: metricColumns(2), spacing: 12) {
+                    LazyVGrid(columns: adaptiveColumns(minimumWidth: 180), spacing: 12) {
                         metricCard("Added This Month", "\(summary.addedThisMonth)", "calendar")
                         metricCard("Year Range", summary.yearRange, "calendar.badge.clock")
                     }
 
-                    HStack(alignment: .top, spacing: 12) {
+                    LazyVGrid(columns: adaptiveColumns(minimumWidth: 220), spacing: 12) {
                         rankedCard("File Formats", summary.fileFormats)
                         rankedCard("Release Years", summary.releaseYears)
                     }
@@ -117,7 +117,7 @@ struct StatisticsView: View {
                     subtitle: "Artists, albums and genres with the most tracks",
                     symbol: "chart.bar"
                 ) {
-                    HStack(alignment: .top, spacing: 12) {
+                    LazyVGrid(columns: adaptiveColumns(minimumWidth: 220), spacing: 12) {
                         rankedCard("Top Artists", summary.topArtists)
                         rankedCard("Top Albums", summary.topAlbums)
                         rankedCard("Top Genres", summary.topGenres)
@@ -140,8 +140,8 @@ struct StatisticsView: View {
         .onChangeCompat(of: model.files) { _ in updateSummary() }
     }
 
-    private func metricColumns(_ count: Int) -> [GridItem] {
-        Array(repeating: GridItem(.flexible(), spacing: 12), count: count)
+    private func adaptiveColumns(minimumWidth: CGFloat) -> [GridItem] {
+        [GridItem(.adaptive(minimum: minimumWidth), spacing: 12)]
     }
 
     private func statisticsSection<Content: View>(
@@ -209,7 +209,7 @@ struct StatisticsView: View {
                     .padding(.vertical, 8)
             } else {
                 let maximum = Double(items.map(\.count).max() ?? 1)
-                ForEach(items.prefix(5)) { item in
+                ForEach(items) { item in
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
                             Text(item.name)
@@ -265,6 +265,8 @@ private struct StatisticsItem: Identifiable {
 }
 
 private struct StatisticsSummary {
+    private static let topItemLimit = 5
+
     let trackCount: Int
     let artistCount: Int
     let albumCount: Int
@@ -372,12 +374,24 @@ private struct StatisticsSummary {
     }
 
     private static func ranked(_ counts: [String: Int]) -> [StatisticsItem] {
-        counts.map { StatisticsItem(name: $0.key, count: $0.value) }
-            .sorted {
-                if $0.count == $1.count {
-                    return $0.name.localizedStandardCompare($1.name) == .orderedAscending
+        var topItems: [StatisticsItem] = []
+        topItems.reserveCapacity(min(topItemLimit, counts.count))
+
+        for (name, count) in counts {
+            let item = StatisticsItem(name: name, count: count)
+            let insertionIndex = topItems.firstIndex { current in
+                if current.count == item.count {
+                    return item.name.localizedStandardCompare(current.name) == .orderedAscending
                 }
-                return $0.count > $1.count
+                return item.count > current.count
             }
+                ?? topItems.endIndex
+
+            guard insertionIndex < topItemLimit else { continue }
+            topItems.insert(item, at: insertionIndex)
+            if topItems.count > topItemLimit { topItems.removeLast() }
+        }
+
+        return topItems
     }
 }

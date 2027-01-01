@@ -55,12 +55,61 @@ struct OutputCard: View {
 
 // MARK: - Log View
 
+@MainActor
+final class DownloadLogModel: ObservableObject {
+    static let maximumCharacters = 120_000
+
+    @Published private(set) var text = "Ready"
+    private var latestText = "Ready"
+    private var latestTextCharacterCount = 5
+    private var publishWorkItem: DispatchWorkItem?
+
+    var fullText: String { latestText }
+
+    func append(_ value: String) {
+        latestText.append(contentsOf: value)
+        latestTextCharacterCount += value.count
+        if latestTextCharacterCount > Self.maximumCharacters * 2 {
+            latestText = String(latestText.suffix(Self.maximumCharacters))
+            latestTextCharacterCount = Self.maximumCharacters
+        }
+
+        guard publishWorkItem == nil else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.publishWorkItem = nil
+            self.text = self.latestText
+        }
+        publishWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
+    }
+
+    func replace(with value: String) {
+        publishWorkItem?.cancel()
+        publishWorkItem = nil
+        latestTextCharacterCount = value.count
+        if latestTextCharacterCount > Self.maximumCharacters {
+            latestText = String(value.suffix(Self.maximumCharacters))
+            latestTextCharacterCount = Self.maximumCharacters
+        } else {
+            latestText = value
+        }
+        text = latestText
+    }
+
+    func flush() {
+        publishWorkItem?.cancel()
+        publishWorkItem = nil
+        if text != latestText { text = latestText }
+    }
+}
+
 struct LogView: View {
-    let log: String
+    @ObservedObject var log: DownloadLogModel
     @Environment(\.dismiss) private var dismiss
 
     private var logLines: [String] {
-        log
+        log.text
             .replacingOccurrences(of: "\r\n", with: "\n")
             .components(separatedBy: "\n")
             .map { $0.components(separatedBy: "\r").last ?? "" }
@@ -76,8 +125,9 @@ struct LogView: View {
                 Spacer()
 
                 Button {
+                    log.flush()
                     NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(log, forType: .string)
+                    NSPasteboard.general.setString(log.text, forType: .string)
                 } label: {
                     Label("Copy", systemImage: "doc.on.doc")
                 }

@@ -112,15 +112,12 @@ struct LibraryRow: View {
             artwork = nil
             guard file.hasCover else { return }
             let path = file.coverPath
-            let cgImage = await Task.detached(priority: .utility) {
-                CoverTool.thumbnailCGImage(
-                    at: URL(fileURLWithPath: path),
-                    maxPixelSize: 72
-                )
-            }.value
-            if let cgImage {
-                artwork = CoverTool.image(from: cgImage)
-            }
+            let cgImage = await CoverTool.thumbnailCGImageAsync(
+                at: URL(fileURLWithPath: path),
+                maxPixelSize: 72
+            )
+            guard !Task.isCancelled, let cgImage else { return }
+            artwork = CoverTool.image(from: cgImage)
         }
         .onTapGesture(count: 2) {
             if file.editable && !isBusy { onEdit() }
@@ -144,6 +141,11 @@ struct LibraryRow: View {
 }
 
 struct LibraryView: View {
+    private static let filteringQueue = DispatchQueue(
+        label: "Podly.LibraryFiltering",
+        qos: .userInitiated
+    )
+
     @Environment(\.podlyTheme) private var theme
     @EnvironmentObject private var model: LibraryModel
     @EnvironmentObject private var player: AudioPlayerModel
@@ -158,6 +160,7 @@ struct LibraryView: View {
     @State private var totalStorageUsed = ""
     @State private var isFiltering = false
     @State private var filterGeneration = 0
+    @State private var pendingFilterWork: DispatchWorkItem?
     @State private var summaryGeneration = 0
     @State private var editing: MusicFile?
     @State private var pendingTrash: MusicFile?
@@ -172,21 +175,34 @@ struct LibraryView: View {
         LibrarySortOrder(rawValue: sortOrderRawValue) ?? .dateAdded
     }
 
-    private func updateFilteredFiles(from files: [MusicFile]? = nil) {
+    private func updateFilteredFiles(
+        from files: [MusicFile]? = nil,
+        debounce: Bool = false
+    ) {
         filterGeneration &+= 1
         let generation = filterGeneration
         let files = files ?? model.files
         let query = search.trimmingCharacters(in: .whitespaces).lowercased()
         let order = sortOrder
         isFiltering = true
+        pendingFilterWork?.cancel()
 
-        DispatchQueue.global(qos: .userInitiated).async {
-            let result = Self.filteredAndSorted(files, query: query, order: order)
-            DispatchQueue.main.async {
-                guard generation == filterGeneration else { return }
-                filteredFiles = result
-                isFiltering = false
+        let work = DispatchWorkItem {
+            guard generation == filterGeneration else { return }
+            Self.filteringQueue.async {
+                let result = Self.filteredAndSorted(files, query: query, order: order)
+                DispatchQueue.main.async {
+                    guard generation == filterGeneration else { return }
+                    filteredFiles = result
+                    isFiltering = false
+                }
             }
+        }
+        pendingFilterWork = work
+        if debounce {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
+        } else {
+            DispatchQueue.main.async(execute: work)
         }
     }
 
@@ -242,11 +258,13 @@ struct LibraryView: View {
         }
         .onDisappear {
             filterGeneration &+= 1
+            pendingFilterWork?.cancel()
+            pendingFilterWork = nil
             summaryGeneration &+= 1
         }
         .onChangeCompat(of: customOutputPath) { _ in model.reload(folder: folder) }
         .onChangeCompat(of: model.files) { _ in updateLibrarySummaries() }
-        .onChangeCompat(of: search) { _ in updateFilteredFiles() }
+        .onChangeCompat(of: search) { _ in updateFilteredFiles(debounce: true) }
         .onChangeCompat(of: sortOrderRawValue) { _ in updateFilteredFiles() }
         .sheet(item: $editing) { file in
             TrackEditorView(file: file, model: model)
@@ -443,7 +461,7 @@ struct LibraryView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if model.files.isEmpty {
             emptyState
-        } else if isFiltering {
+        } else if isFiltering && filteredFiles.isEmpty {
             ProgressView()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if filteredFiles.isEmpty {

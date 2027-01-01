@@ -65,17 +65,16 @@ private final class DownloadOutputStats {
 
 private final class DownloadLogBuffer {
     var text = ""
+    var characterCount = 0
     var flushScheduled = false
 }
 
 // MARK: - Home
 
 struct HomeView: View {
-    private static let maximumLogCharacters = 120_000
-
     @Environment(\.podlyTheme) private var theme
     @State private var query = ""
-    @State private var log = "Ready"
+    @State private var downloadLog = DownloadLogModel()
     @State private var isDownloading = false
     @State private var showLogs = false
     @State private var appeared = false
@@ -88,11 +87,17 @@ struct HomeView: View {
     @State private var outputStats = DownloadOutputStats()
     @State private var pendingLog = DownloadLogBuffer()
     @State private var recentFiles: [RecentFile] = []
+    @State private var recentGeneration = 0
+    @State private var hasLoadedRecentFiles = false
     @State private var lookupFailed = false
     @State private var missedCount = 0
     @State private var activeDownloadSource: DownloadSource = .spotDL
     @State private var homeResetTask: Task<Void, Never>?
     @State private var downloadQueue: [DownloadQueueItem] = []
+    @State private var queueSummary = DownloadQueueSummary([])
+    @State private var queueSummaryGeneration = 0
+    @State private var isUpdatingQueueSummary = false
+    @State private var queueSaveGeneration = 0
     @AppStorage("downloadQueueData")
     private var downloadQueueData = Data()
     @State private var didRestoreDownloadQueue = false
@@ -116,24 +121,26 @@ struct HomeView: View {
     }
 
     private func appendLog(_ text: String) {
-        log.append(contentsOf: text)
-        if log.count > Self.maximumLogCharacters {
-            log = String(log.suffix(Self.maximumLogCharacters))
-        }
+        downloadLog.append(text)
     }
 
     private func replaceLog(with text: String) {
         flushPendingLog()
-        log = text.count > Self.maximumLogCharacters
-            ? String(text.suffix(Self.maximumLogCharacters))
-            : text
+        downloadLog.replace(with: text)
     }
 
     private func flushPendingLog() {
         let text = pendingLog.text
         pendingLog.text = ""
+        pendingLog.characterCount = 0
         pendingLog.flushScheduled = false
         if !text.isEmpty { appendLog(text) }
+    }
+
+    private func showDownloadLog() {
+        flushPendingLog()
+        downloadLog.flush()
+        showLogs = true
     }
 
     private var outputFolder: URL {
@@ -157,7 +164,7 @@ struct HomeView: View {
                 .help("Open download folder")
 
                 Button {
-                    showLogs = true
+                    showDownloadLog()
                 } label: {
                     Image(systemName: "terminal")
                 }
@@ -167,7 +174,7 @@ struct HomeView: View {
                     showQueue.toggle()
                 } label: {
                     Label(
-                        "\(downloadQueue.filter { $0.status == .queued || $0.status == .downloading }.count)",
+                        "\(queueSummary.activeCount)",
                         systemImage: "text.badge.plus"
                     )
                 }
@@ -239,12 +246,22 @@ struct HomeView: View {
             }
         }
         .onChangeCompat(of: downloadQueue) { queue in
+            queueSummaryGeneration &+= 1
+            let generation = queueSummaryGeneration
+            isUpdatingQueueSummary = true
+            DispatchQueue.global(qos: .utility).async {
+                let summary = DownloadQueueSummary(queue)
+                DispatchQueue.main.async {
+                    guard generation == queueSummaryGeneration else { return }
+                    queueSummary = summary
+                    isUpdatingQueueSummary = false
+                }
+            }
             saveDownloadQueue(queue)
         }
-        .onChangeCompat(of: downloadStatus) { _ in loadRecent() }
         .onChangeCompat(of: customOutputPath) { _ in loadRecent() }
         .sheet(isPresented: $showLogs) {
-            LogView(log: log)
+            LogView(log: downloadLog)
         }
         .task(id: isDownloading) {
             guard isDownloading else { return }
@@ -282,10 +299,25 @@ struct HomeView: View {
     }
 
     private func saveDownloadQueue(_ queue: [DownloadQueueItem]) {
-        do {
-            downloadQueueData = try JSONEncoder().encode(queue)
-        } catch {
-            appendLog("\nCould not save the download queue: \(error.localizedDescription)\n")
+        queueSaveGeneration &+= 1
+        let generation = queueSaveGeneration
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+            guard generation == queueSaveGeneration else { return }
+            DispatchQueue.global(qos: .utility).async {
+                do {
+                    let data = try JSONEncoder().encode(queue)
+                    DispatchQueue.main.async {
+                        guard generation == queueSaveGeneration else { return }
+                        downloadQueueData = data
+                    }
+                } catch {
+                    let message = error.localizedDescription
+                    DispatchQueue.main.async {
+                        guard generation == queueSaveGeneration else { return }
+                        appendLog("\nCould not save the download queue: \(message)\n")
+                    }
+                }
+            }
         }
     }
 
@@ -364,7 +396,7 @@ struct HomeView: View {
                     .controlSize(.small)
                 }
 
-                if hasFinishedQueueItems {
+                if queueSummary.hasFinishedItems {
                     Button("Clear finished") {
                         clearFinishedQueueItems()
                     }
@@ -374,10 +406,10 @@ struct HomeView: View {
 
             if !downloadQueue.isEmpty {
                 HStack(spacing: 10) {
-                    Text("Queued: \(queuedCount)")
-                    Text("Completed: \(completedQueueCount)")
-                    if failedQueueCount > 0 {
-                        Text("Failed: \(failedQueueCount)")
+                    Text("Queued: \(queueSummary.queuedCount)")
+                    Text("Completed: \(queueSummary.completedCount)")
+                    if queueSummary.failedCount > 0 {
+                        Text("Failed: \(queueSummary.failedCount)")
                     }
                 }
                 .font(.system(size: 10))
@@ -392,7 +424,7 @@ struct HomeView: View {
                     .padding(.vertical, 12)
             } else {
                 ScrollView {
-                    VStack(spacing: 6) {
+                    LazyVStack(spacing: 6) {
                         ForEach(downloadQueue) { item in
                             downloadQueueRow(item)
                         }
@@ -406,7 +438,8 @@ struct HomeView: View {
     }
 
     private func downloadQueueRow(_ item: DownloadQueueItem) -> some View {
-        HStack(spacing: 9) {
+        let queuedPosition = queueSummary.queuedPosition(for: item.id)
+        return HStack(spacing: 9) {
             Image(systemName: queueIcon(for: item.status))
                 .foregroundStyle(queueTint(for: item.status))
                 .frame(width: 16)
@@ -445,7 +478,11 @@ struct HomeView: View {
                     } label: {
                         Image(systemName: "chevron.up")
                     }
-                    .disabled(queuedPosition(of: item) == 0)
+                    .disabled(
+                        isUpdatingQueueSummary ||
+                            queuedPosition == nil ||
+                            queuedPosition == 0
+                    )
                     .help("Move earlier")
 
                     Button {
@@ -453,7 +490,11 @@ struct HomeView: View {
                     } label: {
                         Image(systemName: "chevron.down")
                     }
-                    .disabled(queuedPosition(of: item) == queuedCount - 1)
+                    .disabled(
+                        isUpdatingQueueSummary ||
+                            queuedPosition == nil ||
+                            queuedPosition == queueSummary.queuedCount - 1
+                    )
                     .help("Move later")
 
                     Button {
@@ -489,40 +530,20 @@ struct HomeView: View {
         }
     }
 
-    private var queuedCount: Int {
-        downloadQueue.filter { $0.status == .queued }.count
-    }
-
-    private var completedQueueCount: Int {
-        downloadQueue.filter { $0.status == .completed }.count
-    }
-
-    private var failedQueueCount: Int {
-        downloadQueue.filter { $0.status == .failed }.count
-    }
-
-    private var hasFinishedQueueItems: Bool {
-        downloadQueue.contains {
-            $0.status == .completed || $0.status == .failed || $0.status == .cancelled
-        }
-    }
-
     private func clearFinishedQueueItems() {
         downloadQueue.removeAll {
             $0.status == .completed || $0.status == .failed || $0.status == .cancelled
         }
     }
 
-    private func queuedPosition(of item: DownloadQueueItem) -> Int {
-        downloadQueue.filter { $0.status == .queued }.firstIndex(where: { $0.id == item.id }) ?? -1
-    }
-
     private func moveQueuedItem(_ item: DownloadQueueItem, by offset: Int) {
-        let queued = downloadQueue.indices.filter { downloadQueue[$0].status == .queued }
-        guard let position = queued.firstIndex(where: { downloadQueue[$0].id == item.id }) else { return }
+        guard !isUpdatingQueueSummary else { return }
+        guard let position = queueSummary.queuedPosition(for: item.id) else { return }
         let targetPosition = position + offset
-        guard queued.indices.contains(targetPosition) else { return }
-        downloadQueue.swapAt(queued[position], queued[targetPosition])
+        guard let sourceIndex = queueSummary.queueIndex(atQueuedPosition: position),
+              let targetIndex = queueSummary.queueIndex(atQueuedPosition: targetPosition)
+        else { return }
+        downloadQueue.swapAt(sourceIndex, targetIndex)
     }
 
     private var nowPlayingSlot: some View {
@@ -574,7 +595,7 @@ struct HomeView: View {
     }
 
     private var spotdlMissing: Bool {
-        log.contains("Could not find spotdl")
+        downloadLog.fullText.contains("Could not find spotdl")
     }
 
     private var hero: some View {
@@ -685,6 +706,9 @@ struct HomeView: View {
     }()
 
     private func loadRecent() {
+        hasLoadedRecentFiles = false
+        recentGeneration &+= 1
+        let generation = recentGeneration
         let folder = outputFolder
 
         DispatchQueue.global(qos: .utility).async {
@@ -712,8 +736,35 @@ struct HomeView: View {
             }
 
             DispatchQueue.main.async {
+                guard generation == recentGeneration else { return }
                 withAnimation(.easeInOut(duration: 0.2)) {
                     recentFiles = recent
+                }
+                hasLoadedRecentFiles = true
+            }
+        }
+    }
+
+    private func addRecentFile(_ url: URL) {
+        guard hasLoadedRecentFiles else {
+            loadRecent()
+            return
+        }
+        recentGeneration &+= 1
+        let generation = recentGeneration
+
+        DispatchQueue.global(qos: .utility).async {
+            let date = (try? url.resourceValues(forKeys: [.contentModificationDateKey])
+                .contentModificationDate) ?? Date()
+            let item = RecentFile(url: url, date: date)
+
+            DispatchQueue.main.async {
+                guard generation == recentGeneration else { return }
+                var updated = recentFiles.filter { $0.url != url }
+                updated.append(item)
+                updated.sort { $0.date > $1.date }
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    recentFiles = Array(updated.prefix(3))
                 }
             }
         }
@@ -769,7 +820,7 @@ struct HomeView: View {
                     if downloadStatus == .notFound {
                         statusAction("Try backup") { backupDownload() }
                     }
-                    statusAction("View log") { showLogs = true }
+                    statusAction("View log") { showDownloadLog() }
                 default:
                     EmptyView()
                 }
@@ -786,13 +837,6 @@ struct HomeView: View {
             .foregroundStyle(Color.accentColor)
     }
 
-    private var lastLogLine: String {
-        log
-            .components(separatedBy: .newlines)
-            .last(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty })
-            ?? "Ready"
-    }
-
     private func selectOutputFolder() {
         let panel = NSOpenPanel()
         panel.title = "Choose Download Folder"
@@ -807,7 +851,8 @@ struct HomeView: View {
             }
 
             createOutputFolderIfNeeded()
-            replaceLog(with: "Output folder changed to:\n\(url.path)\n\n" + log)
+            flushPendingLog()
+            replaceLog(with: "Output folder changed to:\n\(url.path)\n\n" + downloadLog.fullText)
         }
     }
 
@@ -834,8 +879,10 @@ struct HomeView: View {
     private func handleOutput(_ text: String) {
         outputStats.append(text)
         pendingLog.text.append(contentsOf: text)
-        if pendingLog.text.count > Self.maximumLogCharacters {
-            pendingLog.text = String(pendingLog.text.suffix(Self.maximumLogCharacters))
+        pendingLog.characterCount += text.count
+        if pendingLog.characterCount > DownloadLogModel.maximumCharacters * 2 {
+            pendingLog.text = String(pendingLog.text.suffix(DownloadLogModel.maximumCharacters))
+            pendingLog.characterCount = DownloadLogModel.maximumCharacters
         }
         if !pendingLog.flushScheduled {
             pendingLog.flushScheduled = true
@@ -1154,6 +1201,7 @@ struct HomeView: View {
                 }
                 appendLog(output)
                 appendLog("\nBackup download saved to: \(savedURL.path)\n")
+                addRecentFile(savedURL)
                 downloadCount += 1
                 if query == activeQueueInput { query = "" }
                 withAnimation(.easeInOut(duration: 0.3)) {
@@ -1384,6 +1432,9 @@ struct HomeView: View {
 
             downloadStatus = detectedStatus
             isDownloading = false
+            if detectedStatus == .success {
+                loadRecent()
+            }
 
             if detectedStatus == .success || detectedStatus == .duplicate {
                 completedTracks = tracks.count

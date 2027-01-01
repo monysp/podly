@@ -104,9 +104,10 @@ final class LibraryModel: ObservableObject {
 
         isLoading = true
         scanningFolderPath = folder.path
-        let fileCache: [String: [String: Any]] = force
-            ? [:]
-            : Dictionary(uniqueKeysWithValues: files.map { file in
+        let cachedFiles = files
+
+        DispatchQueue.global(qos: .userInitiated).async {
+            let fileCache = Dictionary(uniqueKeysWithValues: cachedFiles.map { file in
                 (
                     file.url.path,
                     [
@@ -115,8 +116,6 @@ final class LibraryModel: ObservableObject {
                     ]
                 )
             })
-
-        DispatchQueue.global(qos: .userInitiated).async {
             let result = TagService.run([
                 "action": "scan",
                 "folder": folder.path,
@@ -136,6 +135,14 @@ final class LibraryModel: ObservableObject {
                 list = LibraryModel.plainListing(folder)
             }
 
+            if !missing, !unchangedPaths.isEmpty {
+                let cachedFilesByPath = Dictionary(uniqueKeysWithValues: cachedFiles.map {
+                    ($0.url.path, $0)
+                })
+                list += unchangedPaths.compactMap { cachedFilesByPath[$0] }
+                list.sort { $0.modifiedDate > $1.modifiedDate }
+            }
+
             DispatchQueue.main.async {
                 self.isLoading = false
                 self.scanningFolderPath = nil
@@ -145,13 +152,6 @@ final class LibraryModel: ObservableObject {
                     return
                 }
 
-                if !missing, !unchangedPaths.isEmpty {
-                    let cachedFiles = Dictionary(uniqueKeysWithValues: self.files.map {
-                        ($0.url.path, $0)
-                    })
-                    list += unchangedPaths.compactMap { cachedFiles[$0] }
-                    list.sort { $0.modifiedDate > $1.modifiedDate }
-                }
                 self.files = list
                 self.toolsMissing = missing
                 self.loadedFolderPath = folder.path
@@ -722,12 +722,11 @@ struct MiniPlayerView: View {
                   track.hasCover
             else { return }
             let path = track.coverPath
-            let cgImage = await Task.detached(priority: .utility) {
-                CoverTool.thumbnailCGImage(
-                    at: URL(fileURLWithPath: path),
-                    maxPixelSize: 96
-                )
-            }.value
+            let cgImage = await CoverTool.thumbnailCGImageAsync(
+                at: URL(fileURLWithPath: path),
+                maxPixelSize: 96
+            )
+            guard !Task.isCancelled else { return }
             artwork = cgImage.map(CoverTool.image(from:))
         }
     }

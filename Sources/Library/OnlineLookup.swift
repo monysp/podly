@@ -194,11 +194,81 @@ enum CoverTool {
         }
     }
 
+    private final class ThumbnailRequest: @unchecked Sendable {
+        // All mutable request state is protected by this lock.
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<CGImage?, Never>?
+        private var operation: Operation?
+        private var isCancelled = false
+        private var isCompleted = false
+
+        func install(
+            continuation: CheckedContinuation<CGImage?, Never>,
+            operation: Operation
+        ) {
+            lock.lock()
+            if isCancelled {
+                isCompleted = true
+                lock.unlock()
+                operation.cancel()
+                continuation.resume(returning: nil)
+                return
+            }
+            self.continuation = continuation
+            self.operation = operation
+            lock.unlock()
+        }
+
+        func shouldRun() -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return !isCancelled
+        }
+
+        func finish(_ image: CGImage?) {
+            lock.lock()
+            guard !isCompleted else {
+                lock.unlock()
+                return
+            }
+            isCompleted = true
+            let continuation = self.continuation
+            self.continuation = nil
+            lock.unlock()
+            continuation?.resume(returning: image)
+        }
+
+        func cancel() {
+            lock.lock()
+            isCancelled = true
+            let operation = self.operation
+            guard !isCompleted else {
+                lock.unlock()
+                operation?.cancel()
+                return
+            }
+            isCompleted = true
+            let continuation = self.continuation
+            self.continuation = nil
+            lock.unlock()
+            operation?.cancel()
+            continuation?.resume(returning: nil)
+        }
+    }
+
     private static let thumbnailCache: NSCache<NSString, CachedThumbnail> = {
         let cache = NSCache<NSString, CachedThumbnail>()
         cache.countLimit = 96
         cache.totalCostLimit = 8 * 1024 * 1024
         return cache
+    }()
+
+    private static let thumbnailQueue: OperationQueue = {
+        let queue = OperationQueue()
+        queue.name = "Podly.CoverThumbnails"
+        queue.maxConcurrentOperationCount = 2
+        queue.qualityOfService = .utility
+        return queue
     }()
 
     static func thumbnailCGImage(at url: URL, maxPixelSize: Int) -> CGImage? {
@@ -213,6 +283,28 @@ enum CoverTool {
         let cost = image.bytesPerRow * image.height
         thumbnailCache.setObject(CachedThumbnail(image), forKey: key, cost: cost)
         return image
+    }
+
+    static func thumbnailCGImageAsync(at url: URL, maxPixelSize: Int) async -> CGImage? {
+        guard maxPixelSize > 0 else { return nil }
+        let key = "\(url.path)|\(maxPixelSize)" as NSString
+        if let cached = thumbnailCache.object(forKey: key) {
+            return cached.image
+        }
+
+        let request = ThumbnailRequest()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                let operation = BlockOperation {
+                    guard request.shouldRun() else { return }
+                    request.finish(thumbnailCGImage(at: url, maxPixelSize: maxPixelSize))
+                }
+                request.install(continuation: continuation, operation: operation)
+                thumbnailQueue.addOperation(operation)
+            }
+        } onCancel: {
+            request.cancel()
+        }
     }
 
     static func thumbnail(data: Data, maxPixelSize: Int) -> NSImage? {
