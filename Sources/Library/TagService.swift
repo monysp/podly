@@ -24,34 +24,30 @@ enum TagService {
     static func checkMutagen() -> MutagenCheckResult {
         guard let python else { return .missing }
 
-        let process = Process()
-        let output = Pipe()
-        process.executableURL = URL(fileURLWithPath: python)
-        process.arguments = [
-            "-c",
-            "import importlib.util, sys; sys.exit(2) if importlib.util.find_spec('mutagen') is None else None; import mutagen; print(getattr(mutagen, '__version__', 'Installed'))"
-        ]
-        process.standardOutput = output
-        process.standardError = output
-
+        let result: ExternalProcessResult
         do {
-            try process.run()
+            result = try ExternalProcessRunner.run(
+                executable: python,
+                arguments: [
+                    "-c",
+                    "import importlib.util, sys; sys.exit(2) if importlib.util.find_spec('mutagen') is None else None; import mutagen; print(getattr(mutagen, '__version__', 'Installed'))"
+                ],
+                timeout: 15
+            )
         } catch {
             return .failed(error.localizedDescription)
         }
 
-        let data = output.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        let result = String(data: data, encoding: .utf8)?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let version = result.output
+            .trimmingCharacters(in: .whitespacesAndNewlines)
 
-        switch process.terminationStatus {
+        switch result.terminationStatus {
         case 0:
-            return .available(result)
+            return .available(version)
         case 2:
             return .missing
         default:
-            return .failed(result.isEmpty ? "Python exited with code \(process.terminationStatus)." : result)
+            return .failed(version.isEmpty ? "Python exited with code \(result.terminationStatus)." : version)
         }
     }
 
@@ -75,29 +71,20 @@ enum TagService {
             }
         }
 
-        let process = Process()
-        let pipe = Pipe()
-        process.executableURL = URL(fileURLWithPath: "/bin/zsh")
-        process.arguments = ["-lc", "command -v python3"]
-        process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
-
-        do {
-            try process.run()
-        } catch {
-            return nil
-        }
-
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-
-        let result = String(data: data, encoding: .utf8)?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return result.isEmpty ? nil : result
+        return ExecutableLocator.find(
+            named: "python3",
+            candidates: [
+                "/opt/homebrew/bin/python3",
+                "/usr/local/bin/python3"
+            ]
+        )
     }
 
     /// Blocking. Call from a background queue (or use `runAsync`).
-    static func run(_ request: [String: Any]) -> [String: Any] {
+    static func run(
+        _ request: [String: Any],
+        control: DownloadJobControl? = nil
+    ) -> [String: Any] {
         guard let interpreter = python else {
             return ["error": "Couldn’t find Python. Install spotDL first."]
         }
@@ -106,35 +93,36 @@ enum TagService {
             return ["error": "Couldn’t build the request."]
         }
 
-        let process = Process()
-        let input = Pipe()
-        let output = Pipe()
-
-        process.executableURL = URL(fileURLWithPath: interpreter)
-        process.arguments = ["-c", script]
-        process.standardInput = input
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-
-        var environment = ProcessInfo.processInfo.environment
-        environment["PYTHONIOENCODING"] = "utf-8"
-        environment["PYTHONUTF8"] = "1"
-        process.environment = environment
-
+        let result: ExternalProcessResult
         do {
-            try process.run()
+            result = try ExternalProcessRunner.run(
+                executable: interpreter,
+                arguments: ["-c", script],
+                control: control,
+                timeout: 10 * 60,
+                inputData: payload,
+                outputLimitBytes: 64 * 1024 * 1024,
+                standardErrorToNull: true,
+                environmentOverrides: [
+                    "PYTHONIOENCODING": "utf-8",
+                    "PYTHONUTF8": "1"
+                ]
+            )
         } catch {
-            return ["error": "Couldn’t start Python: \(error.localizedDescription)"]
+            return ["error": "Couldn’t run Python: \(error.localizedDescription)"]
         }
 
-        try? input.fileHandleForWriting.write(contentsOf: payload)
-        try? input.fileHandleForWriting.close()
+        guard result.terminationStatus == 0 else {
+            return [
+                "error": "Python exited with code \(result.terminationStatus).\n\(result.output)"
+            ]
+        }
+        guard !result.outputWasTruncated else {
+            return ["error": "Python returned more than the 64 MB output limit."]
+        }
 
-        let data = output.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-
-        guard var json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
-            return ["error": "Python didn’t return an answer."]
+        guard var json = (try? JSONSerialization.jsonObject(with: Data(result.output.utf8))) as? [String: Any] else {
+            return ["error": "Python didn’t return valid JSON.\n\(result.output)"]
         }
 
         if json["missingModule"] != nil {
@@ -144,11 +132,18 @@ enum TagService {
         return json
     }
 
-    static func runAsync(_ request: [String: Any]) async -> [String: Any] {
-        await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                continuation.resume(returning: run(request))
+    static func runAsync(
+        _ request: [String: Any],
+        control: DownloadJobControl? = nil
+    ) async -> [String: Any] {
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    continuation.resume(returning: run(request, control: control))
+                }
             }
+        } onCancel: {
+            control?.cancel()
         }
     }
 

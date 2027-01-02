@@ -33,6 +33,8 @@ struct TrackEditorView: View {
     @State private var isFindingLyrics = false
     @State private var preferSynced = false
     @State private var dropTargeted = false
+    @State private var editorLookupControl = DownloadJobControl()
+    @State private var isVisible = true
 
     private var isDirty: Bool {
         edit != original || coverChange != .keep
@@ -65,6 +67,11 @@ struct TrackEditorView: View {
         }
         .frame(width: 660, height: 520)
         .onAppear(perform: load)
+        .onDisappear {
+            isVisible = false
+            editorLookupControl.cancel()
+            if !isSaving { cleanupPreparedCover() }
+        }
     }
 
     // MARK: Sections
@@ -380,17 +387,29 @@ struct TrackEditorView: View {
     }
 
     private func setCover(from url: URL) {
-        guard let data = try? Data(contentsOf: url),
-              let prepared = CoverTool.prepare(data: data),
-              let image = NSImage(data: prepared.data)
-        else {
-            message = EditorMessage(text: "That file isn’t a readable image.", isError: true)
-            return
+        Task { @MainActor in
+            guard let prepared = await CoverTool.prepare(fileAt: url) else {
+                guard isVisible else { return }
+                message = EditorMessage(text: "That file isn’t a readable image.", isError: true)
+                return
+            }
+            guard isVisible else {
+                CoverTool.removePreparedCover(at: prepared.path)
+                return
+            }
+            guard let image = NSImage(data: prepared.data) else {
+                CoverTool.removePreparedCover(at: prepared.path)
+                message = EditorMessage(text: "That file isn’t a readable image.", isError: true)
+                return
+            }
+            applyCover((path: prepared.path, image: image))
         }
-        applyCover((path: prepared.path, image: image))
     }
 
     private func applyCover(_ prepared: (path: String, image: NSImage)) {
+        if case .set(let previousPath) = coverChange {
+            CoverTool.removePreparedCover(at: previousPath)
+        }
         withAnimation(.easeInOut(duration: 0.2)) {
             cover = prepared.image
         }
@@ -398,6 +417,9 @@ struct TrackEditorView: View {
     }
 
     private func removeCover() {
+        if case .set(let path) = coverChange {
+            CoverTool.removePreparedCover(at: path)
+        }
         withAnimation(.easeInOut(duration: 0.2)) {
             cover = nil
         }
@@ -412,17 +434,26 @@ struct TrackEditorView: View {
         message = nil
 
         Task { @MainActor in
-            let found = await OnlineLookup.searchSongs(term)
+            let result = await OnlineLookup.searchSongs(term, control: editorLookupControl)
+            guard isVisible, !editorLookupControl.isCancelled else { return }
             isSearching = false
-            matches = found
 
-            if found.isEmpty {
+            switch result {
+            case .matches(let found):
+                matches = found
+                showMatches = true
+            case .noResults:
                 message = EditorMessage(
                     text: "No matches on Apple Music. Try changing the title or artist.",
                     isError: true
                 )
-            } else {
-                showMatches = true
+            case .unavailable:
+                message = EditorMessage(
+                    text: "Apple Music couldn’t be reached. Try again later.",
+                    isError: true
+                )
+            case .cancelled:
+                break
             }
         }
     }
@@ -443,13 +474,19 @@ struct TrackEditorView: View {
         guard let url = match.artworkURL else { return }
 
         Task { @MainActor in
-            if let prepared = await OnlineLookup.cover(url: url) {
+            if let prepared = await OnlineLookup.cover(url: url, control: editorLookupControl) {
+                guard isVisible, !editorLookupControl.isCancelled else {
+                    CoverTool.removePreparedCover(at: prepared.path)
+                    return
+                }
                 guard let image = NSImage(data: prepared.data) else {
+                    CoverTool.removePreparedCover(at: prepared.path)
                     message = EditorMessage(text: "That file isn’t a readable image.", isError: true)
                     return
                 }
                 applyCover((path: prepared.path, image: image))
             }
+            if !isVisible { return }
         }
     }
 
@@ -465,9 +502,12 @@ struct TrackEditorView: View {
             let result = await OnlineLookup.lyrics(
                 title: title,
                 artist: artist,
-                duration: (detail ?? file).duration
+                duration: (detail ?? file).duration,
+                control: editorLookupControl
             )
+            guard isVisible, !editorLookupControl.isCancelled else { return }
             isFindingLyrics = false
+            if case .cancelled = result { return }
 
             var text: String?
             var timed = false
@@ -512,10 +552,12 @@ struct TrackEditorView: View {
             isSaving = false
 
             if let error = result.error {
+                if !isVisible { cleanupPreparedCover() }
                 message = EditorMessage(text: error, isError: true)
                 return
             }
 
+            cleanupPreparedCover()
             if let warning = result.warning {
                 model.showToast(warning, error: true)
             } else {
@@ -524,6 +566,12 @@ struct TrackEditorView: View {
             }
 
             dismiss()
+        }
+    }
+
+    private func cleanupPreparedCover() {
+        if case .set(let path) = coverChange {
+            CoverTool.removePreparedCover(at: path)
         }
     }
 }

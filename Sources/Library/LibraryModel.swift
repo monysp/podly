@@ -35,6 +35,8 @@ final class LibraryModel: ObservableObject {
     @Published private(set) var lyricsNotFoundPaths: Set<String>
 
     private var cancelBatch = false
+    private var batchControl: DownloadJobControl?
+    private var batchTask: Task<Void, Never>?
     private let lyricsNotFoundDefaultsKey = "lyricsNotFoundPaths"
     private var loadedFolderPath: String?
     private var loadedFolderModificationDate: Date?
@@ -342,6 +344,8 @@ final class LibraryModel: ObservableObject {
 
     func stopBatch() {
         cancelBatch = true
+        batchControl?.cancel()
+        batchTask?.cancel()
     }
 
     /// Adds lyrics or covers to every song that is missing them.
@@ -361,27 +365,36 @@ final class LibraryModel: ObservableObject {
         }
 
         cancelBatch = false
+        let control = DownloadJobControl()
+        batchControl = control
         batchStatus = "Adding \(kind.label) · 0 of \(targets.count)"
 
-        Task { @MainActor in
+        batchTask = Task { @MainActor in
             var added = 0
             var notFound = 0
             var lookupErrors = 0
 
             for (index, file) in targets.enumerated() {
-                if cancelBatch { break }
+                if cancelBatch || Task.isCancelled || control.isCancelled { break }
 
                 batchStatus = "Adding \(kind.label) · \(index + 1) of \(targets.count)"
 
                 let terms = file.searchTerms
                 var edits: [String: Any]?
+                var preparedCover: PreparedCover?
+                defer {
+                    if let preparedCover {
+                        CoverTool.removePreparedCover(at: preparedCover.path)
+                    }
+                }
 
                 switch kind {
                 case .lyrics:
                     let result = await OnlineLookup.lyrics(
                         title: terms.title,
                         artist: terms.artist,
-                        duration: file.duration
+                        duration: file.duration,
+                        control: control
                     )
                     switch result {
                     case .found(let found):
@@ -399,27 +412,37 @@ final class LibraryModel: ObservableObject {
                         notFound += 1
                     case .unavailable:
                         lookupErrors += 1
+                    case .cancelled:
+                        break
                     }
-                    try? await Task.sleep(nanoseconds: 400_000_000)
 
                 case .covers:
-                    if let cover = await OnlineLookup.cover(
+                    switch await OnlineLookup.cover(
                         title: terms.title,
-                        artist: terms.artist
+                        artist: terms.artist,
+                        control: control
                     ) {
+                    case .found(let cover):
+                        preparedCover = cover
                         edits = ["coverAction": "set", "coverPath": cover.path]
+                    case .notFound:
+                        notFound += 1
+                    case .unavailable:
+                        lookupErrors += 1
+                    case .cancelled:
+                        break
                     }
-                    // Apple’s search API allows roughly 20 requests a minute.
-                    try? await Task.sleep(nanoseconds: 3_000_000_000)
                 }
 
+                if cancelBatch || Task.isCancelled || control.isCancelled { break }
                 if let edits {
                     let result = await TagService.runAsync([
                         "action": "write",
                         "path": file.url.path,
                         "edits": edits
-                    ])
+                    ], control: control)
 
+                    if control.isCancelled || Task.isCancelled { break }
                     if result["error"] == nil,
                        let i = files.firstIndex(where: { $0.url == file.url }) {
                         if kind == .lyrics {
@@ -431,22 +454,31 @@ final class LibraryModel: ObservableObject {
                         added += 1
                     }
                 }
+
+                if index + 1 < targets.count && !control.isCancelled {
+                    let delay: UInt64 = kind == .lyrics ? 400_000_000 : 3_000_000_000
+                    try? await Task.sleep(nanoseconds: delay)
+                }
             }
 
-            let stopped = cancelBatch
+            let stopped = cancelBatch || Task.isCancelled || control.isCancelled
             batchStatus = nil
+            batchControl = nil
+            batchTask = nil
             let summary: String
             if stopped {
                 summary = "Stopped · added \(kind.label) to \(added) songs"
             } else if kind == .lyrics && notFound > 0 {
                 let errors = lookupErrors > 0 ? " · \(lookupErrors) lookup errors" : ""
                 summary = "Added lyrics to \(added) · \(notFound) not found and skipped next time\(errors)"
-            } else if kind == .lyrics && lookupErrors > 0 {
-                summary = "Added lyrics to \(added) · couldn't check \(lookupErrors) songs; they can be retried"
+            } else if lookupErrors > 0 {
+                summary = "Added \(kind.label) to \(added) · couldn’t check \(lookupErrors) songs; they can be retried"
+            } else if notFound > 0 {
+                summary = "Added covers to \(added) · \(notFound) not found"
             } else {
                 summary = "Added \(kind.label) to \(added) of \(targets.count) songs"
             }
-            showToast(summary, error: !stopped && kind == .lyrics && notFound > 0)
+            showToast(summary, error: !stopped && lookupErrors > 0)
         }
     }
 }

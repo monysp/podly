@@ -32,16 +32,17 @@ struct StatisticsView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                HStack {
+            VStack(alignment: .leading, spacing: 20) {
+                HStack(spacing: 16) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Statistics")
-                            .font(.system(size: 20, weight: .semibold))
-                        Text(folder.path)
-                            .font(.system(size: 11))
+                            .font(.system(size: 24, weight: .semibold))
+                        Label(folder.lastPathComponent, systemImage: "folder")
+                            .font(.system(size: 12))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                             .truncationMode(.middle)
+                            .help(folder.path)
                     }
                     Spacer()
                     if model.isLoading {
@@ -51,81 +52,71 @@ struct StatisticsView: View {
                         Button {
                             model.reload(folder: folder, force: true)
                         } label: {
-                            Label("Refresh", systemImage: "arrow.clockwise")
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 13, weight: .medium))
+                                .frame(width: 34, height: 34)
+                                .background(Color.primary.opacity(0.05), in: Circle())
                         }
-                        .buttonStyle(.borderless)
+                        .buttonStyle(.plain)
+                        .help("Refresh")
+                        .accessibilityLabel("Refresh")
                     }
                 }
 
-                statisticsSection(
-                    "Collection",
-                    subtitle: "A quick overview of your music library",
-                    symbol: "music.note.list"
-                ) {
-                    LazyVGrid(columns: adaptiveColumns(minimumWidth: 140), spacing: 12) {
-                        metricCard("Tracks", "\(summary.trackCount)", "music.note")
-                        metricCard("Artists", "\(summary.artistCount)", "person.2")
-                        metricCard("Albums", "\(summary.albumCount)", "square.stack")
-                        metricCard("Genres", "\(summary.genreCount)", "circle.grid.3x3")
+                VStack(alignment: .leading, spacing: 10) {
+                    sectionHeading("Collection", symbol: "music.note.list")
+                    LazyVGrid(columns: adaptiveColumns(minimumWidth: 220), spacing: 10) {
+                        metricCard("Tracks", "\(summary.trackCount)", "music.note", prominent: true)
+                        metricCard("Artists", "\(summary.artistCount)", "person.2", prominent: true)
+                        metricCard("Albums", "\(summary.albumCount)", "square.stack", prominent: true)
+                        metricCard("Genres", "\(summary.genreCount)", "circle.grid.3x3", prominent: true)
                     }
                 }
 
-                statisticsSection(
-                    "Storage & Duration",
-                    subtitle: "Space used and average track details",
-                    symbol: "externaldrive"
-                ) {
-                    LazyVGrid(columns: adaptiveColumns(minimumWidth: 140), spacing: 12) {
-                        metricCard("Storage", formattedBytes(summary.totalBytes), "externaldrive")
-                        metricCard("Duration", formattedDuration(summary.totalDuration), "clock")
-                        metricCard("Average Track", formattedDuration(summary.averageDuration), "timer")
-                        metricCard("Average File", formattedBytes(summary.averageFileSize), "doc")
+                LazyVGrid(columns: adaptiveColumns(minimumWidth: 340), spacing: 12) {
+                    statisticsSection("Storage & Duration", symbol: "externaldrive") {
+                        LazyVGrid(columns: adaptiveColumns(minimumWidth: 150), spacing: 8) {
+                            metricCard("Storage", formattedBytes(summary.totalBytes), "externaldrive")
+                            metricCard("Duration", formattedDuration(summary.totalDuration), "clock")
+                            metricCard("Average Track", formattedDuration(summary.averageDuration), "timer")
+                            metricCard("Average File", formattedBytes(summary.averageFileSize), "doc")
+                        }
+                    }
+
+                    statisticsSection("Metadata", symbol: "tag") {
+                        LazyVGrid(columns: adaptiveColumns(minimumWidth: 150), spacing: 8) {
+                            metricCard("With Cover", "\(summary.tracksWithCover)", "photo")
+                            metricCard("With Lyrics", "\(summary.tracksWithLyrics)", "text.quote")
+                            metricCard("Missing Artist", "\(summary.tracksMissingArtist)", "person.badge.minus")
+                            metricCard("Missing Album", "\(summary.tracksMissingAlbum)", "rectangle.badge.minus")
+                        }
+                    }
+
+                    statisticsSection("Activity & Timeline", symbol: "calendar") {
+                        VStack(alignment: .leading, spacing: 14) {
+                            LazyVGrid(columns: adaptiveColumns(minimumWidth: 150), spacing: 8) {
+                                metricCard("Added This Month", "\(summary.addedThisMonth)", "calendar")
+                                metricCard("Year Range", summary.yearRange, "calendar.badge.clock")
+                            }
+                            LazyVGrid(columns: adaptiveColumns(minimumWidth: 180), spacing: 14) {
+                                rankedCard("File Formats", summary.fileFormats)
+                                rankedCard("Release Years", summary.releaseYears)
+                            }
+                        }
+                    }
+
+                    statisticsSection("Most Common", symbol: "chart.bar.fill") {
+                        LazyVGrid(columns: adaptiveColumns(minimumWidth: 180), spacing: 14) {
+                            rankedCard("Top Artists", summary.topArtists)
+                            rankedCard("Top Albums", summary.topAlbums)
+                            rankedCard("Top Genres", summary.topGenres)
+                        }
                     }
                 }
-
-                statisticsSection(
-                    "Metadata",
-                    subtitle: "Artwork, lyrics and tag completeness",
-                    symbol: "tag"
-                ) {
-                    LazyVGrid(columns: adaptiveColumns(minimumWidth: 140), spacing: 12) {
-                        metricCard("With Cover", "\(summary.tracksWithCover)", "photo")
-                        metricCard("With Lyrics", "\(summary.tracksWithLyrics)", "text.quote")
-                        metricCard("Missing Artist", "\(summary.tracksMissingArtist)", "person.badge.minus")
-                        metricCard("Missing Album", "\(summary.tracksMissingAlbum)", "rectangle.badge.minus")
-                    }
-                }
-
-                statisticsSection(
-                    "Activity & Timeline",
-                    subtitle: "Recent additions, file types and release years",
-                    symbol: "calendar"
-                ) {
-                    LazyVGrid(columns: adaptiveColumns(minimumWidth: 180), spacing: 12) {
-                        metricCard("Added This Month", "\(summary.addedThisMonth)", "calendar")
-                        metricCard("Year Range", summary.yearRange, "calendar.badge.clock")
-                    }
-
-                    LazyVGrid(columns: adaptiveColumns(minimumWidth: 220), spacing: 12) {
-                        rankedCard("File Formats", summary.fileFormats)
-                        rankedCard("Release Years", summary.releaseYears)
-                    }
-                }
-
-                statisticsSection(
-                    "Most Common",
-                    subtitle: "Artists, albums and genres with the most tracks",
-                    symbol: "chart.bar"
-                ) {
-                    LazyVGrid(columns: adaptiveColumns(minimumWidth: 220), spacing: 12) {
-                        rankedCard("Top Artists", summary.topArtists)
-                        rankedCard("Top Albums", summary.topAlbums)
-                        rankedCard("Top Genres", summary.topGenres)
-                    }
-                }
-
             }
-            .padding(20)
+            .padding(22)
+            .frame(maxWidth: 1080, alignment: .topLeading)
+            .frame(maxWidth: .infinity, alignment: .top)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(theme.canvas)
@@ -146,100 +137,95 @@ struct StatisticsView: View {
 
     private func statisticsSection<Content: View>(
         _ title: String,
-        subtitle: String,
         symbol: String,
         @ViewBuilder content: () -> Content
     ) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                Image(systemName: symbol)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Color.accentColor)
-                    .frame(width: 30, height: 30)
-                    .background(Color.accentColor.opacity(0.1), in: RoundedRectangle(cornerRadius: 9))
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(LocalizedStringKey(title))
-                        .font(.system(size: 14, weight: .semibold))
-                    Text(LocalizedStringKey(subtitle))
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-            }
-
+            sectionHeading(title, symbol: symbol)
             content()
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .background(theme.previewSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.06), lineWidth: 1)
         }
     }
 
-    private func metricCard(_ title: String, _ value: String, _ symbol: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Image(systemName: symbol)
-                    .foregroundStyle(Color.accentColor)
-                Spacer()
-            }
-            Text(value)
-                .font(.system(size: 21, weight: .semibold))
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
+    private func sectionHeading(_ title: String, symbol: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: symbol)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Color.accentColor)
             Text(LocalizedStringKey(title))
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
+                .font(.system(size: 13, weight: .semibold))
         }
-        .padding(13)
-        .frame(maxWidth: .infinity, minHeight: 92, alignment: .topLeading)
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
-        .overlay {
-            RoundedRectangle(cornerRadius: 12)
-                .strokeBorder(Color.primary.opacity(0.07), lineWidth: 1)
+    }
+
+    private func metricCard(
+        _ title: String,
+        _ value: String,
+        _ symbol: String,
+        prominent: Bool = false
+    ) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: symbol)
+                .font(.system(size: prominent ? 15 : 12, weight: .medium))
+                .foregroundStyle(Color.accentColor)
+                .frame(width: prominent ? 32 : 26, height: prominent ? 32 : 26)
+                .background(Color.accentColor.opacity(0.1), in: Circle())
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(LocalizedStringKey(title))
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Text(value)
+                    .font(.system(size: prominent ? 21 : 15, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+            }
+            Spacer(minLength: 0)
         }
+        .padding(10)
+        .frame(maxWidth: .infinity, minHeight: prominent ? 72 : 56, alignment: .leading)
+        .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     private func rankedCard(_ title: String, _ items: [StatisticsItem]) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             Text(LocalizedStringKey(title))
-                .font(.system(size: 13, weight: .semibold))
+                .font(.system(size: 11, weight: .semibold))
 
             if items.isEmpty {
                 Text("No data")
-                    .font(.system(size: 11))
+                    .font(.system(size: 10))
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, 8)
+                    .padding(.vertical, 6)
             } else {
-                let maximum = Double(items.map(\.count).max() ?? 1)
+                let maximum = Double(max(items.map(\.count).max() ?? 1, 1))
                 ForEach(items) { item in
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack {
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(spacing: 8) {
                             Text(item.name)
-                                .font(.system(size: 11))
+                                .font(.system(size: 10))
                                 .lineLimit(1)
                             Spacer()
                             Text("\(item.count)")
-                                .font(.system(size: 11, weight: .medium))
+                                .font(.system(size: 10, weight: .medium, design: .rounded))
+                                .monospacedDigit()
                                 .foregroundStyle(.secondary)
                         }
-                        GeometryReader { geometry in
-                            ZStack(alignment: .leading) {
-                                RoundedRectangle(cornerRadius: 2)
-                                    .fill(Color.primary.opacity(0.06))
-                                RoundedRectangle(cornerRadius: 2)
-                                    .fill(Color.accentColor.opacity(0.55))
-                                    .frame(width: geometry.size.width * Double(item.count) / maximum)
-                            }
-                        }
-                        .frame(height: 4)
+                        ProgressView(value: Double(item.count), total: maximum)
+                            .tint(Color.accentColor.opacity(0.5))
+                            .frame(height: 4)
                     }
                 }
             }
-        }
-        .padding(13)
-        .frame(maxWidth: .infinity, alignment: .topLeading)
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
-        .overlay {
-            RoundedRectangle(cornerRadius: 12)
-                .strokeBorder(Color.primary.opacity(0.07), lineWidth: 1)
         }
     }
 

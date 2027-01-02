@@ -1100,10 +1100,16 @@ struct HomeView: View {
 
             DispatchQueue.main.async {
                 guard control?.isCancelled != true else {
+                    if let fileURL = metadata.fileURL {
+                        try? FileManager.default.removeItem(at: fileURL)
+                    }
                     finishCancelledDownload()
                     return
                 }
 
+                if let diagnostic = metadata.diagnostic {
+                    appendLog("\nMetadata lookup issue: \(diagnostic)\n")
+                }
                 if !metadata.tracks.isEmpty {
                     withAnimation(.spring(response: 0.45, dampingFraction: 0.85)) {
                         tracks = metadata.tracks
@@ -1186,12 +1192,17 @@ struct HomeView: View {
                 let sourceURL = BackupDownloadService.youtubeURL(from: input)
                     ?? BackupDownloadService.soundCloudURL(from: input)
                 let (savedURL, output) = try await Task.detached(priority: .userInitiated) {
-                    try BackupDownloadService.download(
+                    try await BackupDownloadService.download(
                         metadata: metadata,
                         destinationFolder: destinationFolder,
                         searchQuery: searchQuery,
                         sourceURL: sourceURL,
-                        control: control
+                        control: control,
+                        onOutput: { text in
+                            DispatchQueue.main.async {
+                                handleOutput(text)
+                            }
+                        }
                     )
                 }.value
 
@@ -1218,22 +1229,29 @@ struct HomeView: View {
                     return
                 }
 
-                    if let backupError = error as? BackupDownloadService.BackupError,
-                       case .alreadyDownloaded(let existingURL) = backupError {
-                        appendLog("\nAlready in Library: \(existingURL.path)\n")
-                        withAnimation(.easeInOut(duration: 0.2)) {
-                            completedTracks = tracks.count
-                            downloadProgress.value = 0
-                            isDownloading = false
-                            downloadStatus = .duplicate
-                        }
-                        finishActiveQueueItem(.completed)
-                        scheduleHomeReset()
-                        return
+                if let backupError = error as? BackupDownloadService.BackupError,
+                   case .alreadyDownloaded(let existingURL) = backupError {
+                    appendLog("\nAlready in Library: \(existingURL.path)\n")
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        completedTracks = tracks.count
+                        downloadProgress.value = 0
+                        isDownloading = false
+                        downloadStatus = .duplicate
                     }
+                    finishActiveQueueItem(.completed)
+                    scheduleHomeReset()
+                    return
+                }
 
                 appendLog("\nBackup download failed: \(error.localizedDescription)\n")
-                if fallbackToSpotDL {
+                let duplicateCheckFailed: Bool
+                if let backupError = error as? BackupDownloadService.BackupError,
+                   case .duplicateCheckFailed = backupError {
+                    duplicateCheckFailed = true
+                } else {
+                    duplicateCheckFailed = false
+                }
+                if fallbackToSpotDL && !duplicateCheckFailed {
                     appendLog("Trying spotDL instead…\n")
                     startSpotDL(input: input, fallbackToYtDlp: false)
                     return
@@ -1285,83 +1303,53 @@ struct HomeView: View {
     }
 
     private func runDownload(executable: String, saveFile: URL?, input: String) {
-        let process = Process()
-        let pipe = Pipe()
         let control = downloadControl
-
-        process.executableURL = URL(fileURLWithPath: executable)
-        process.arguments = saveFile.map {
-            ["download", "--only-verified-results", $0.path]
-        } ?? ["--only-verified-results", input]
-        process.currentDirectoryURL = outputFolder
-        process.standardOutput = pipe
-        process.standardError = pipe
+        var environment: [String: String] = [:]
         if let ffmpeg = BackupDownloadService.findExecutable(named: "ffmpeg") {
-            var environment = ProcessInfo.processInfo.environment
             let ffmpegDirectory = URL(fileURLWithPath: ffmpeg)
                 .deletingLastPathComponent()
                 .path
-            var pathEntries = (environment["PATH"] ?? "")
+            var pathEntries = (ProcessInfo.processInfo.environment["PATH"] ?? "")
                 .split(separator: ":")
                 .map(String.init)
             if !pathEntries.contains(ffmpegDirectory) {
                 pathEntries.insert(ffmpegDirectory, at: 0)
             }
             environment["PATH"] = pathEntries.joined(separator: ":")
-            process.environment = environment
         }
 
-        pipe.fileHandleForReading.readabilityHandler = { handle in
-            let data = handle.availableData
-
-            guard !data.isEmpty,
-                  let text = String(data: data, encoding: .utf8)
-            else {
-                return
-            }
-
-            DispatchQueue.main.async {
-                handleOutput(text)
-            }
-        }
-
-        do {
-            try process.run()
-            control?.attach(process)
-
-            DispatchQueue.global(qos: .userInitiated).async {
-                process.waitUntilExit()
-                let status = process.terminationStatus
-                control?.detach(process)
-
-                pipe.fileHandleForReading.readabilityHandler = nil
-                let rest = pipe.fileHandleForReading.readDataToEndOfFile()
-                let restText = String(data: rest, encoding: .utf8) ?? ""
-
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                let result = try ExternalProcessRunner.run(
+                    executable: executable,
+                    arguments: saveFile.map {
+                        ["download", "--only-verified-results", $0.path]
+                    } ?? ["--only-verified-results", input],
+                    control: control,
+                    timeout: 6 * 60 * 60,
+                    environmentOverrides: environment,
+                    currentDirectoryURL: outputFolder
+                ) { text in
+                    DispatchQueue.main.async {
+                        handleOutput(text)
+                    }
+                }
                 DispatchQueue.main.async {
-                    if !restText.isEmpty { handleOutput(restText) }
-                    finishDownload(status: status, saveFile: saveFile)
+                    finishDownload(status: result.terminationStatus, saveFile: saveFile)
                 }
-            }
-        } catch {
-            pipe.fileHandleForReading.readabilityHandler = nil
+            } catch {
+                DispatchQueue.main.async {
+                    if control?.isCancelled == true {
+                        if let saveFile {
+                            try? FileManager.default.removeItem(at: saveFile)
+                        }
+                        finishCancelledDownload()
+                        return
+                    }
 
-            if let saveFile {
-                try? FileManager.default.removeItem(at: saveFile)
-            }
-
-            DispatchQueue.main.async {
-                appendLog(
-                    "\nFailed to start spotDL: " +
-                    "\(error.localizedDescription)"
-                )
-
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    isDownloading = false
-                    downloadStatus = .failed
+                    appendLog("\nspotDL process failed: \(error.localizedDescription)\n")
+                    finishDownload(status: 1, saveFile: saveFile)
                 }
-                finishActiveQueueItem(.failed)
-                scheduleHomeReset()
             }
         }
     }

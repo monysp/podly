@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import AVFoundation
+import Darwin
 import Foundation
 import UniformTypeIdentifiers
 
@@ -122,9 +123,10 @@ struct DownloadQueueSummary {
 
 final class DownloadJobControl: @unchecked Sendable {
     private let lock = NSLock()
-    private var process: Process?
+    private var processGroupID: pid_t?
     private var paused = false
     private var cancelled = false
+    private var cancellationHandlers: [UUID: () -> Void] = [:]
 
     var isCancelled: Bool {
         lock.lock()
@@ -132,22 +134,47 @@ final class DownloadJobControl: @unchecked Sendable {
         return cancelled
     }
 
-    func attach(_ process: Process) {
+    var isPaused: Bool {
         lock.lock()
-        self.process = process
+        defer { lock.unlock() }
+        return paused
+    }
+
+    func attach(processGroupID: pid_t) {
+        lock.lock()
+        self.processGroupID = processGroupID
         if cancelled {
-            process.terminate()
+            _ = kill(-processGroupID, SIGTERM)
         } else if paused {
-            _ = process.suspend()
+            _ = kill(-processGroupID, SIGSTOP)
         }
         lock.unlock()
     }
 
-    func detach(_ process: Process) {
+    func detach(processGroupID: pid_t) {
         lock.lock()
-        if self.process === process {
-            self.process = nil
+        if self.processGroupID == processGroupID {
+            self.processGroupID = nil
         }
+        lock.unlock()
+    }
+
+    func addCancellationHandler(_ handler: @escaping () -> Void) -> UUID? {
+        let id = UUID()
+        lock.lock()
+        guard !cancelled else {
+            lock.unlock()
+            handler()
+            return nil
+        }
+        cancellationHandlers[id] = handler
+        lock.unlock()
+        return id
+    }
+
+    func removeCancellationHandler(_ id: UUID) {
+        lock.lock()
+        cancellationHandlers.removeValue(forKey: id)
         lock.unlock()
     }
 
@@ -155,7 +182,7 @@ final class DownloadJobControl: @unchecked Sendable {
         lock.lock()
         if !paused && !cancelled {
             paused = true
-            if let process { _ = process.suspend() }
+            if let processGroupID { _ = kill(-processGroupID, SIGSTOP) }
         }
         lock.unlock()
     }
@@ -164,7 +191,7 @@ final class DownloadJobControl: @unchecked Sendable {
         lock.lock()
         if paused {
             paused = false
-            if let process { _ = process.resume() }
+            if let processGroupID { _ = kill(-processGroupID, SIGCONT) }
         }
         lock.unlock()
     }
@@ -172,12 +199,15 @@ final class DownloadJobControl: @unchecked Sendable {
     func cancel() {
         lock.lock()
         cancelled = true
-        if paused, let process {
-            _ = process.resume()
+        if paused {
+            if let processGroupID { _ = kill(-processGroupID, SIGCONT) }
             paused = false
         }
-        process?.terminate()
+        if let processGroupID { _ = kill(-processGroupID, SIGTERM) }
+        let handlers = Array(cancellationHandlers.values)
+        cancellationHandlers.removeAll()
         lock.unlock()
+        handlers.forEach { $0() }
     }
 }
 

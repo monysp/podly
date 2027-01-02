@@ -8,7 +8,7 @@ import ImageIO
 // MARK: - Online Lookup (Apple Music search + LRCLIB lyrics)
 
 struct OnlineMatch: Identifiable, Equatable {
-    let id: Int
+    let id: String
     let title: String
     let artist: String
     let album: String
@@ -29,7 +29,13 @@ struct OnlineMatch: Identifiable, Equatable {
 
         self.title = title
         self.artist = artist
-        id = d["trackId"] as? Int ?? Int.random(in: 1...Int.max)
+        if let trackID = d["trackId"] as? Int {
+            id = String(trackID)
+        } else {
+            let album = d["collectionName"] as? String ?? ""
+            let trackNumber = d["trackNumber"] as? Int ?? 0
+            id = "\(title)|\(artist)|\(album)|\(trackNumber)"
+        }
         album = d["collectionName"] as? String ?? ""
         genre = d["primaryGenreName"] as? String ?? ""
         year = String((d["releaseDate"] as? String ?? "").prefix(4))
@@ -45,16 +51,34 @@ struct OnlineMatch: Identifiable, Equatable {
         }
     }
 
-    func looksLike(title other: String) -> Bool {
-        let a = Self.normalize(title)
-        let b = Self.normalize(other)
-        return !a.isEmpty && !b.isEmpty && (a.contains(b) || b.contains(a))
+    func matchScore(title expectedTitle: String, artist expectedArtist: String) -> Int? {
+        guard let titleScore = Self.textMatchScore(title, expectedTitle) else { return nil }
+        guard expectedArtist.isEmpty else {
+            guard let artistScore = Self.textMatchScore(artist, expectedArtist) else { return nil }
+            return titleScore + artistScore
+        }
+        return titleScore
     }
 
-    private static func normalize(_ text: String) -> String {
+    fileprivate static func normalized(_ text: String) -> String {
         text.lowercased()
             .components(separatedBy: CharacterSet.alphanumerics.inverted)
-            .joined()
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+    }
+
+    private static func textMatchScore(_ candidate: String, _ expected: String) -> Int? {
+        let candidate = normalized(candidate)
+        let expected = normalized(expected)
+        guard !candidate.isEmpty, !expected.isEmpty else { return nil }
+        if candidate == expected { return 100 }
+
+        let candidateWords = Set(candidate.split(separator: " "))
+        let expectedWords = Set(expected.split(separator: " "))
+        let overlap = candidateWords.intersection(expectedWords).count
+        let similarity = Double(overlap) / Double(max(candidateWords.count, expectedWords.count))
+        guard similarity >= 0.8 else { return nil }
+        return Int(similarity * 100)
     }
 }
 
@@ -73,26 +97,98 @@ enum OnlineLookup {
         case found(Lyrics)
         case notFound
         case unavailable
+        case cancelled
     }
 
-    private static func fetch(_ url: URL) async -> Data? {
+    enum SongSearchResult {
+        case matches([OnlineMatch])
+        case noResults
+        case unavailable
+        case cancelled
+    }
+
+    enum CoverLookupResult {
+        case found(PreparedCover)
+        case notFound
+        case unavailable
+        case cancelled
+    }
+
+    private final class SongSearchCacheEntry: NSObject {
+        let result: SongSearchResult
+        let storedAt: Date
+
+        init(result: SongSearchResult) {
+            self.result = result
+            storedAt = Date()
+        }
+    }
+
+    private final class LyricsCacheEntry: NSObject {
+        let result: LyricsLookupResult
+        let storedAt: Date
+
+        init(result: LyricsLookupResult) {
+            self.result = result
+            storedAt = Date()
+        }
+    }
+
+    private static let songSearchCache: NSCache<NSString, SongSearchCacheEntry> = {
+        let cache = NSCache<NSString, SongSearchCacheEntry>()
+        cache.countLimit = 128
+        return cache
+    }()
+    private static let lyricsCache: NSCache<NSString, LyricsCacheEntry> = {
+        let cache = NSCache<NSString, LyricsCacheEntry>()
+        cache.countLimit = 128
+        return cache
+    }()
+
+    private enum FetchResult {
+        case data(Data)
+        case unavailable
+        case rateLimited
+        case cancelled
+    }
+
+    private static func fetch(_ url: URL, control: DownloadJobControl? = nil) async -> FetchResult {
         var request = URLRequest(url: url, timeoutInterval: 15)
         request.setValue("SpotDLDownloader/1.0", forHTTPHeaderField: "User-Agent")
 
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
-              let http = response as? HTTPURLResponse,
-              http.statusCode == 200
-        else { return nil }
-
-        return data
+        do {
+            let (data, _) = try await DownloadHTTPClient.data(
+                for: request,
+                maximumBytes: 2 * 1024 * 1024,
+                control: control
+            )
+            return .data(data)
+        } catch is CancellationError {
+            return .cancelled
+        } catch DownloadHTTPClient.ClientError.unsuccessfulStatus(429) {
+            return .rateLimited
+        } catch ExternalProcessError.cancelled {
+            return .cancelled
+        } catch {
+            return control?.isCancelled == true ? .cancelled : .unavailable
+        }
     }
 
     /// Apple Music (iTunes Search API). No key needed.
-    static func searchSongs(_ term: String) async -> [OnlineMatch] {
+    static func searchSongs(_ term: String, control: DownloadJobControl? = nil) async -> SongSearchResult {
+        if Task.isCancelled || control?.isCancelled == true { return .cancelled }
+        let cacheKey = OnlineMatch.normalized(term) as NSString
+        if let cached = songSearchCache.object(forKey: cacheKey),
+           Date().timeIntervalSince(cached.storedAt) < 300 {
+            return cached.result
+        }
+
         let region = Locale.current.region?.identifier ?? "US"
         let regions = region == "US" ? ["US"] : [region, "US"]
+        var receivedValidResponse = false
 
         for country in regions {
+            if Task.isCancelled || control?.isCancelled == true { return .cancelled }
             var components = URLComponents(string: "https://itunes.apple.com/search")!
             components.queryItems = [
                 URLQueryItem(name: "term", value: term),
@@ -102,37 +198,110 @@ enum OnlineLookup {
                 URLQueryItem(name: "country", value: country)
             ]
 
-            guard let url = components.url,
-                  let data = await fetch(url),
-                  let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+            guard let url = components.url else { continue }
+            let data: Data
+            switch await fetch(url, control: control) {
+            case .data(let responseData):
+                data = responseData
+            case .cancelled:
+                return .cancelled
+            case .rateLimited:
+                return .unavailable
+            case .unavailable:
+                continue
+            }
+            guard let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
                   let results = json["results"] as? [[String: Any]]
             else { continue }
+            receivedValidResponse = true
 
             let matches = results.compactMap { OnlineMatch(itunes: $0) }
-            if !matches.isEmpty { return matches }
+            if !matches.isEmpty {
+                let result = SongSearchResult.matches(matches)
+                songSearchCache.setObject(SongSearchCacheEntry(result: result), forKey: cacheKey)
+                return result
+            }
         }
 
-        return []
+        guard receivedValidResponse else { return .unavailable }
+        let result = SongSearchResult.noResults
+        songSearchCache.setObject(SongSearchCacheEntry(result: result), forKey: cacheKey)
+        return result
     }
 
-    static func cover(url: URL) async -> PreparedCover? {
-        guard let data = await fetch(url) else { return nil }
-        return CoverTool.prepare(data: data)
+    static func cover(url: URL, control: DownloadJobControl? = nil) async -> PreparedCover? {
+        guard case .found(let cover) = await downloadCover(url: url, control: control) else {
+            return nil
+        }
+        return cover
+    }
+
+    private static func downloadCover(
+        url: URL,
+        control: DownloadJobControl?
+    ) async -> CoverLookupResult {
+        var request = URLRequest(url: url, timeoutInterval: 15)
+        request.setValue("image/*", forHTTPHeaderField: "Accept")
+        do {
+            let (data, response) = try await DownloadHTTPClient.data(
+                for: request,
+                maximumBytes: 20 * 1024 * 1024,
+                control: control
+            )
+            guard response.value(forHTTPHeaderField: "Content-Type")?
+                    .lowercased().hasPrefix("image/") == true,
+                  let cover = await CoverTool.prepare(data: data)
+            else { return .unavailable }
+            return .found(cover)
+        } catch is CancellationError {
+            return .cancelled
+        } catch {
+            return Task.isCancelled || control?.isCancelled == true ? .cancelled : .unavailable
+        }
     }
 
     /// Best-effort cover for a song, only when the result clearly matches the title.
-    static func cover(title: String, artist: String) async -> PreparedCover? {
-        let matches = await searchSongs("\(artist) \(title)")
-
-        guard let match = matches.first(where: { $0.looksLike(title: title) }),
+    static func cover(
+        title: String,
+        artist: String,
+        control: DownloadJobControl? = nil
+    ) async -> CoverLookupResult {
+        let matches: [OnlineMatch]
+        switch await searchSongs("\(artist) \(title)", control: control) {
+        case .matches(let results):
+            matches = results
+        case .noResults:
+            return .notFound
+        case .unavailable:
+            return .unavailable
+        case .cancelled:
+            return .cancelled
+        }
+        guard let match = matches
+                .compactMap({ match -> (OnlineMatch, Int)? in
+                    match.matchScore(title: title, artist: artist).map { (match, $0) }
+                })
+                .max(by: { $0.1 < $1.1 })?.0,
               let url = match.artworkURL
-        else { return nil }
+        else { return .notFound }
 
-        return await cover(url: url)
+        return await downloadCover(url: url, control: control)
     }
 
     /// LRCLIB: free lyrics database, plain and timed (LRC).
-    static func lyrics(title: String, artist: String, duration: Int) async -> LyricsLookupResult {
+    static func lyrics(
+        title: String,
+        artist: String,
+        duration: Int,
+        control: DownloadJobControl? = nil
+    ) async -> LyricsLookupResult {
+        if Task.isCancelled || control?.isCancelled == true { return .cancelled }
+        let cacheKey = "\(OnlineMatch.normalized(title))|\(OnlineMatch.normalized(artist))|\(duration)" as NSString
+        if let cached = lyricsCache.object(forKey: cacheKey),
+           Date().timeIntervalSince(cached.storedAt) < 300 {
+            return cached.result
+        }
+
         var attempts: [[URLQueryItem]] = []
         var gotValidResponse = false
 
@@ -142,37 +311,68 @@ enum OnlineLookup {
         attempts.append([URLQueryItem(name: "q", value: "\(artist) \(title)")])
 
         for items in attempts {
+            if Task.isCancelled || control?.isCancelled == true { return .cancelled }
             var components = URLComponents(string: "https://lrclib.net/api/search")!
             components.queryItems = items
 
-            guard let url = components.url,
-                  let (data, response) = try? await URLSession.shared.data(from: url),
-                  let http = response as? HTTPURLResponse,
-                  http.statusCode == 200,
-                  let list = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]]
+            guard let url = components.url else { continue }
+            let data: Data
+            switch await fetch(url, control: control) {
+            case .data(let responseData):
+                data = responseData
+            case .cancelled:
+                return .cancelled
+            case .rateLimited:
+                return .unavailable
+            case .unavailable:
+                continue
+            }
+            guard let list = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]]
             else { continue }
             gotValidResponse = true
 
-            let usable = list.filter {
-                !(($0["plainLyrics"] as? String) ?? "").isEmpty ||
-                !(($0["syncedLyrics"] as? String) ?? "").isEmpty
+            let usable = list.compactMap { result -> ([String: Any], Int, Double)? in
+                guard !(result["plainLyrics"] as? String ?? "").isEmpty ||
+                      !(result["syncedLyrics"] as? String ?? "").isEmpty,
+                      let resultTitle = result["trackName"] as? String,
+                      let score = OnlineMatch(
+                        itunes: [
+                            "trackName": resultTitle,
+                            "artistName": result["artistName"] as? String ?? artist
+                        ]
+                      )?.matchScore(
+                        title: title,
+                        artist: artist
+                      )
+                else { return nil }
+                let durationDifference: Double
+                if duration > 0 {
+                    guard let resultDuration = result["duration"] as? Double,
+                          resultDuration.isFinite
+                    else { return nil }
+                    durationDifference = abs(resultDuration - Double(duration))
+                    guard durationDifference <= 10 else { return nil }
+                } else {
+                    durationDifference = 0
+                }
+                return (result, score, durationDifference)
             }
-            guard !usable.isEmpty else { continue }
-
-            var best = usable[0]
-            if duration > 0 {
-                best = usable.min { a, b in
-                    abs(((a["duration"] as? Double) ?? 0) - Double(duration)) <
-                    abs(((b["duration"] as? Double) ?? 0) - Double(duration))
-                } ?? usable[0]
-            }
+            guard let best = usable.max(by: {
+                $0.1 == $1.1 ? $0.2 > $1.2 : $0.1 < $1.1
+            })?.0 else { continue }
 
             let plain = (best["plainLyrics"] as? String).flatMap { $0.isEmpty ? nil : $0 }
             let synced = (best["syncedLyrics"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-            return .found(Lyrics(plain: plain, synced: synced))
+            let result = LyricsLookupResult.found(Lyrics(plain: plain, synced: synced))
+            lyricsCache.setObject(LyricsCacheEntry(result: result), forKey: cacheKey)
+            return result
         }
 
-        return gotValidResponse ? .notFound : .unavailable
+        let result: LyricsLookupResult = gotValidResponse ? .notFound : .unavailable
+        if gotValidResponse {
+            lyricsCache.setObject(LyricsCacheEntry(result: result), forKey: cacheKey)
+        }
+        return result
     }
 
     /// "[00:12.34] text" → "text"
@@ -273,7 +473,7 @@ enum CoverTool {
 
     static func thumbnailCGImage(at url: URL, maxPixelSize: Int) -> CGImage? {
         guard maxPixelSize > 0 else { return nil }
-        let key = "\(url.path)|\(maxPixelSize)" as NSString
+        let key = thumbnailCacheKey(for: url, maxPixelSize: maxPixelSize)
         if let cached = thumbnailCache.object(forKey: key) {
             return cached.image
         }
@@ -287,7 +487,7 @@ enum CoverTool {
 
     static func thumbnailCGImageAsync(at url: URL, maxPixelSize: Int) async -> CGImage? {
         guard maxPixelSize > 0 else { return nil }
-        let key = "\(url.path)|\(maxPixelSize)" as NSString
+        let key = thumbnailCacheKey(for: url, maxPixelSize: maxPixelSize)
         if let cached = thumbnailCache.object(forKey: key) {
             return cached.image
         }
@@ -339,56 +539,87 @@ enum CoverTool {
     }
 
     /// Re-encodes any image as a JPEG (max 1200 px), optionally padding it to a square.
-    static func prepare(data: Data, square: Bool = false) -> PreparedCover? {
-        guard let source = NSImage(data: data),
-              let cg = source.cgImage(forProposedRect: nil, context: nil, hints: nil)
+    static func prepare(data: Data, square: Bool = false) async -> PreparedCover? {
+        await Task.detached(priority: .utility) {
+            prepareSynchronously(data: data, square: square)
+        }.value
+    }
+
+    static func prepare(fileAt url: URL) async -> PreparedCover? {
+        await Task.detached(priority: .utility) {
+            guard let data = try? Data(contentsOf: url) else { return nil }
+            return prepareSynchronously(data: data, square: false)
+        }.value
+    }
+
+    static func removePreparedCover(at path: String) {
+        let temporaryDirectory = FileManager.default.temporaryDirectory.standardizedFileURL
+        let file = URL(fileURLWithPath: path).standardizedFileURL
+        guard file.deletingLastPathComponent() == temporaryDirectory,
+              file.lastPathComponent.hasPrefix("spotdl-cover-"),
+              file.pathExtension == "jpg"
+        else { return }
+        try? FileManager.default.removeItem(at: file)
+    }
+
+    private static func prepareSynchronously(data: Data, square: Bool) -> PreparedCover? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = thumbnail(from: source, maxPixelSize: 1200)
         else { return nil }
 
-        let width = CGFloat(cg.width)
-        let height = CGFloat(cg.height)
-        let scale = min(1, 1200 / max(width, height))
-        let imageSize = NSSize(width: (width * scale).rounded(), height: (height * scale).rounded())
-        let canvasSide = max(imageSize.width, imageSize.height)
-        let size = square ? NSSize(width: canvasSide, height: canvasSide) : imageSize
-
-        guard let rep = NSBitmapImageRep(
-            bitmapDataPlanes: nil,
-            pixelsWide: Int(size.width),
-            pixelsHigh: Int(size.height),
-            bitsPerSample: 8,
-            samplesPerPixel: 4,
-            hasAlpha: true,
-            isPlanar: false,
-            colorSpaceName: .deviceRGB,
+        let width = image.width
+        let height = image.height
+        let canvasWidth = square ? max(width, height) : width
+        let canvasHeight = square ? max(width, height) : height
+        guard let context = CGContext(
+            data: nil,
+            width: canvasWidth,
+            height: canvasHeight,
+            bitsPerComponent: 8,
             bytesPerRow: 0,
-            bitsPerPixel: 0
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
         ) else { return nil }
 
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-        NSColor.white.setFill()
-        NSRect(origin: .zero, size: size).fill()
-        let origin = NSPoint(
-            x: (size.width - imageSize.width) / 2,
-            y: (size.height - imageSize.height) / 2
+        context.setFillColor(CGColor.white)
+        context.fill(CGRect(x: 0, y: 0, width: canvasWidth, height: canvasHeight))
+        context.draw(
+            image,
+            in: CGRect(
+                x: (canvasWidth - width) / 2,
+                y: (canvasHeight - height) / 2,
+                width: width,
+                height: height
+            )
         )
-        NSImage(cgImage: cg, size: imageSize).draw(in: NSRect(origin: origin, size: imageSize))
-        NSGraphicsContext.restoreGraphicsState()
+        guard let rendered = context.makeImage() else { return nil }
 
-        guard let jpeg = rep.representation(
-            using: .jpeg,
-            properties: [.compressionFactor: 0.92]
+        let jpeg = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(
+            jpeg,
+            UTType.jpeg.identifier as CFString,
+            1,
+            nil
         ) else { return nil }
+        CGImageDestinationAddImage(destination, rendered, [
+            kCGImageDestinationLossyCompressionQuality: 0.92
+        ] as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else { return nil }
 
         let file = FileManager.default.temporaryDirectory
             .appendingPathComponent("spotdl-cover-\(UUID().uuidString).jpg")
-
         do {
-            try jpeg.write(to: file)
+            try (jpeg as Data).write(to: file)
         } catch {
             return nil
         }
+        return PreparedCover(path: file.path, data: jpeg as Data)
+    }
 
-        return PreparedCover(path: file.path, data: jpeg)
+    private static func thumbnailCacheKey(for url: URL, maxPixelSize: Int) -> NSString {
+        let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+        let modified = values?.contentModificationDate?.timeIntervalSince1970 ?? 0
+        let size = values?.fileSize ?? 0
+        return "\(url.path)|\(modified)|\(size)|\(maxPixelSize)" as NSString
     }
 }
