@@ -221,7 +221,7 @@ struct StatisticsView: View {
                                 .foregroundStyle(.secondary)
                         }
                         ProgressView(value: Double(item.count), total: maximum)
-                            .tint(Color.accentColor.opacity(0.5))
+                            .tint(theme.accentColor.opacity(0.5))
                             .frame(height: 4)
                     }
                 }
